@@ -6,6 +6,48 @@ A native gamified Apple Watch fitness app (with an iPhone companion) built aroun
 
 ---
 
+## Run it on your own Apple Watch (free Apple ID)
+
+No paid Apple Developer account is needed to install and test Overload on your own Apple Watch and iPhone.
+
+1. **Install XcodeGen** (requires macOS + Xcode 16.4+ / 26+):
+   ```bash
+   brew install xcodegen
+   ```
+2. **Clone and generate the Xcode project:**
+   ```bash
+   git clone https://github.com/aayanrahman/overload-watch.git
+   cd overload-watch
+   ./scripts/generate-project.sh
+   open Overload.xcodeproj
+   ```
+3. **Add your personal Apple ID in Xcode:**
+   - Open **Xcode → Settings → Accounts**, click **+**, and sign in with your **personal Apple ID**.
+   - **Tip:** Use a personal Apple ID rather than a work or company Apple ID so managed organization policies do not block Personal Team signing.
+4. **Pick your Personal Team & set a unique Bundle ID prefix:**
+   - Copy `Config/Local.xcconfig.example` to `Config/Local.xcconfig` (gitignored) and set a unique reverse-DNS prefix so Apple's provisioning servers do not collide with another developer's bundle ID:
+     ```
+     OVERLOAD_BUNDLE_ID_PREFIX = com.yourname
+     OVERLOAD_APP_GROUP_ID = group.$(OVERLOAD_BUNDLE_ID_PREFIX).overload
+     ```
+     *(You can also change `PRODUCT_BUNDLE_IDENTIFIER` directly in `project.yml`, though `Config/Local.xcconfig` keeps your personal prefix out of git.)* Re-run `./scripts/generate-project.sh` after editing `Config/Local.xcconfig` or `project.yml`.
+   - In Xcode, select the **OverloadWatch** and **OverloadCompanion** targets (and **OverloadWatchWidgets**) → **Signing & Capabilities** and choose your **Personal Team** under **Team**.
+   - Remove the **App Groups** capability on those targets if Xcode flags it as unsupported for a free Personal Team (Overload automatically falls back to local storage).
+5. **Enable Developer Mode on both devices:**
+   - On your **iPhone**: **Settings → Privacy & Security → Developer Mode** → toggle on and restart.
+   - On your **Apple Watch**: **Settings → Privacy & Security → Developer Mode** → toggle on and restart.
+6. **Build & Run on your Watch:**
+   - Plug your paired iPhone into your Mac via USB and keep your Apple Watch **unlocked and nearby**.
+   - In Xcode's top toolbar, select the **`OverloadWatch`** scheme and choose your **Apple Watch** as the run destination.
+   - Press **Run (`Cmd + R`)**. On first launch you may be prompted on iPhone/Watch to trust your Personal Team certificate under **Settings → General → VPN & Device Management**.
+
+### Free Apple ID limits
+- **7-day expiry:** Apps signed with a free Personal Team expire after 7 days — simply connect your iPhone and press **Run** in Xcode again to renew (your local data stays intact).
+- **3-app cap:** Apple limits free accounts to **3 sideloaded apps** installed per device at a time.
+- **No App Groups:** Free Personal Teams do not include the App Groups entitlement, so Watch complications fall back to local storage (`OverloadContainerFactory` and `WidgetSnapshotStore` handle this gracefully without crashing).
+
+---
+
 ## Feature Overview
 
 ### Three Core Stats & 360° Rings

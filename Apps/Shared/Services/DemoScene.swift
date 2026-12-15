@@ -51,8 +51,8 @@ public enum DemoScene: String, Sendable, CaseIterable {
 
     public func makePlayerState(config: OverloadConfig = .default, at now: Date = .now) -> PlayerState {
         let oneThird = 1.0 / 3.0
-        let openDuration = config.windowSchedule.openDurationSeconds
-        let cooldownDuration = config.windowSchedule.cooldownDurationSeconds
+        let openDuration = config.windowSchedule.windowDurationSeconds
+        let cooldownDuration = config.windowSchedule.cooldownAfterCompletionSeconds
 
         let strengthProgress = StatProgress(
             stat: .strength,
@@ -141,7 +141,7 @@ public enum DemoScene: String, Sendable, CaseIterable {
                 lockedStartProgress: oneThird,
                 windowCap: oneThird,
                 sessionProgress: 0.19,
-                lockedExercises: [.benchPress, .barbellSquat]
+                lockedExercises: [.benchPress, .squat]
             )
 
             // Cardio: Window closing soon (~3h left, inside 8h warning threshold)
