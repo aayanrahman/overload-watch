@@ -2,39 +2,62 @@ import Foundation
 import Testing
 @testable import OverloadCore
 
-@Suite("Activity Mappings, Intensity & HealthKit Backfill")
+@Suite("Activities, Heavy Bag Cap, Focus Permanence & HealthKit Backfill")
 struct ActivityAndBackfillTests {
     private let baseDate = Date(timeIntervalSince1970: 1_760_000_000)
 
-    @Test("Every supported activity has normalized stat weights summing to 1.0")
-    func allActivitiesHaveValidWeights() {
-        let config = OverloadConfig.default
-        for activity in ActivityType.allCases {
-            let profile = config.profile(for: activity)
-            let sum = profile.normalizedWeights.values.reduce(0, +)
-            #expect(abs(sum - 1.0) < 1e-6)
-        }
-    }
-
-    @Test("Strength training allocates majority of XP and ring fill to Strength")
-    func strengthTrainingFavorsStrength() {
+    @Test("Heavy Bag / Boxing caps halfway through a Cardio window so another activity finishes the ring")
+    func heavyBagCapsMidWindow() {
         let engine = OverloadEngine()
         var state = PlayerState.fresh(config: .default, at: baseDate)
-        let workout = WorkoutRecord(
-            activity: .strengthTraining,
+
+        let heavyBag = WorkoutRecord(
+            activity: .boxing,
             startedAt: baseDate,
-            endedAt: baseDate.addingTimeInterval(30 * 60),
-            activeCalories: 220
+            endedAt: baseDate.addingTimeInterval(35 * 60),
+            activeCalories: 420,
+            averageHeartRate: 165
         )
-        let summary = engine.applyWorkout(workout, to: &state, at: workout.endedAt)
-        let strXP = summary.xpGainedByStat[.strength] ?? 0
-        let crdXP = summary.xpGainedByStat[.cardio] ?? 0
-        let endXP = summary.xpGainedByStat[.endurance] ?? 0
-        #expect(strXP > endXP)
-        #expect(strXP > crdXP)
+        let bagSummary = engine.applyWorkout(heavyBag, to: &state, at: heavyBag.endedAt)
+        #expect(bagSummary.primaryStat == .cardio)
+        #expect(bagSummary.hitActivityWindowCap)
+        #expect(!bagSummary.windowLockedIn)
+        #expect(state.window(for: .cardio)?.cappedActivities.contains(.boxing) == true)
+        #expect(abs((state.window(for: .cardio)?.sliceCompletionFraction ?? 0) - 0.50) < 0.02)
+
+        // Follow up with a short run to cross the white tick and lock in Cardio!
+        let run = WorkoutRecord(
+            activity: .running,
+            startedAt: heavyBag.endedAt.addingTimeInterval(60),
+            endedAt: heavyBag.endedAt.addingTimeInterval(60 + 15 * 60),
+            activeCalories: 180,
+            distanceMeters: 2_600,
+            averageHeartRate: 158
+        )
+        let runSummary = engine.applyWorkout(run, to: &state, at: run.endedAt)
+        #expect(runSummary.windowLockedIn)
+        #expect(state.window(for: .cardio)?.state == .completed)
     }
 
-    @Test("Higher average heart rate increases XP yield via intensity multiplier")
+    @Test("Focus meditation awards permanent +1.2% per minute with no window or cooldown")
+    func focusMeditationIsPermanent() {
+        let engine = OverloadEngine()
+        var state = PlayerState.fresh(config: .default, at: baseDate)
+
+        let session = WorkoutRecord(
+            activity: .meditation,
+            startedAt: baseDate,
+            endedAt: baseDate.addingTimeInterval(10 * 60)
+        )
+        let summary = engine.applyWorkout(session, to: &state, at: session.endedAt)
+        #expect(summary.primaryStat == .focus)
+        #expect(abs(summary.ringProgressDelta - 0.12) < 1e-4)
+        #expect(abs(state.progress(for: .focus).lockedLevelProgress - 0.12) < 1e-4)
+        #expect(state.window(for: .focus) == nil)
+        #expect(summary.updatedWindow == nil)
+    }
+
+    @Test("Higher average heart rate increases Cardio yield via intensity multiplier")
     func heartRateIntensityScalesYield() {
         let engine = OverloadEngine()
         var lowState = PlayerState.fresh(config: .default, at: baseDate)
@@ -43,129 +66,105 @@ struct ActivityAndBackfillTests {
         let lowHR = WorkoutRecord(
             activity: .cycling,
             startedAt: baseDate,
-            endedAt: baseDate.addingTimeInterval(20 * 60),
-            activeCalories: 200,
-            distanceMeters: 6_000,
+            endedAt: baseDate.addingTimeInterval(12 * 60),
+            activeCalories: 110,
             averageHeartRate: 110
         )
         let highHR = WorkoutRecord(
             activity: .cycling,
             startedAt: baseDate,
-            endedAt: baseDate.addingTimeInterval(20 * 60),
-            activeCalories: 200,
-            distanceMeters: 6_000,
+            endedAt: baseDate.addingTimeInterval(12 * 60),
+            activeCalories: 110,
             averageHeartRate: 175
         )
 
         let lowSummary = engine.applyWorkout(lowHR, to: &lowState, at: lowHR.endedAt)
         let highSummary = engine.applyWorkout(highHR, to: &highState, at: highHR.endedAt)
-
-        #expect(lowSummary.intensityMultiplierApplied == 1.0)
-        #expect(highSummary.intensityMultiplierApplied > 1.3)
-        #expect(highSummary.baseXP > lowSummary.baseXP)
+        #expect(highSummary.ringProgressDelta > lowSummary.ringProgressDelta)
+        #expect(highSummary.totalXPGained > lowSummary.totalXPGained)
     }
 
-    @Test("HealthKit backfill imports historical workouts once and deduplicates retries")
+    @Test("HealthKit backfill imports historical workouts across all 3 stats and deduplicates retries")
     func backfillImportsAndDeduplicates() {
         let engine = OverloadEngine()
         var state = PlayerState.fresh(config: .default, at: baseDate)
 
-        let hkID1 = UUID()
-        let hkID2 = UUID()
         let pastWorkouts = [
             WorkoutRecord(
-                healthKitUUID: hkID1,
+                healthKitUUID: UUID(),
                 activity: .running,
                 startedAt: baseDate.addingTimeInterval(-3 * 86_400),
-                endedAt: baseDate.addingTimeInterval(-3 * 86_400 + 30 * 60),
-                activeCalories: 350,
-                distanceMeters: 5_000,
+                endedAt: baseDate.addingTimeInterval(-3 * 86_400 + 25 * 60),
+                activeCalories: 310,
+                distanceMeters: 4_500,
                 averageHeartRate: 158
             ),
             WorkoutRecord(
-                healthKitUUID: hkID2,
-                activity: .swimming,
+                healthKitUUID: UUID(),
+                activity: .strengthTraining,
+                startedAt: baseDate.addingTimeInterval(-2 * 86_400),
+                endedAt: baseDate.addingTimeInterval(-2 * 86_400 + 30 * 60),
+                activeCalories: 240,
+                averageHeartRate: 132
+            ),
+            WorkoutRecord(
+                healthKitUUID: UUID(),
+                activity: .meditation,
                 startedAt: baseDate.addingTimeInterval(-1 * 86_400),
-                endedAt: baseDate.addingTimeInterval(-1 * 86_400 + 40 * 60),
-                activeCalories: 420,
-                distanceMeters: 1_500,
-                averageHeartRate: 145
+                endedAt: baseDate.addingTimeInterval(-1 * 86_400 + 10 * 60)
             ),
         ]
 
         let firstPass = engine.backfillWorkouts(pastWorkouts, into: &state, at: baseDate)
-        #expect(firstPass.importedCount == 2)
+        #expect(firstPass.importedCount == 3)
         #expect(firstPass.skippedDuplicateCount == 0)
-        #expect(firstPass.totalXPGained > 0)
-        #expect(state.totalWorkoutsCompleted == 2)
-        #expect(state.playerLevel >= 2)
+        #expect(state.progress(for: .cardio).lockedLevelProgress > 0.25)
+        #expect(state.progress(for: .strength).lockedLevelProgress > 0.25)
+        #expect(state.progress(for: .focus).lockedLevelProgress >= 0.12)
+        #expect(state.unlockedAchievementIDs.contains("balanced_trio"))
 
-        // Second pass with identical UUIDs must be a complete no-op
         let xpAfterFirst = state.totalXP
         let secondPass = engine.backfillWorkouts(pastWorkouts, into: &state, at: baseDate)
         #expect(secondPass.importedCount == 0)
-        #expect(secondPass.skippedDuplicateCount == 2)
+        #expect(secondPass.skippedDuplicateCount == 3)
         #expect(state.totalXP == xpAfterFirst)
     }
 
-    @Test("Live preview estimate produces positive ring points without mutating state")
-    func livePreviewEstimateIsPure() {
-        let engine = OverloadEngine()
-        let state = PlayerState.fresh(config: .default, at: baseDate)
-
-        let estimate = engine.estimateLiveGain(
-            activity: .boxing,
-            durationSeconds: 15 * 60,
-            activeCalories: 210,
-            distanceMeters: 0,
-            averageHeartRate: 160,
-            state: state
-        )
-        #expect(estimate.estimatedXP > 0)
-        #expect((estimate.ringPointsByStat[.cardio] ?? 0) > 0)
-        #expect((estimate.ringPointsByStat[.strength] ?? 0) > 0)
-    }
-
-    @Test("Backfill workout timestamped inside active window fills its rings")
-    func backfillInsideActiveWindowFillsRings() {
-        let engine = OverloadEngine()
-        var state = PlayerState.fresh(config: .default, at: baseDate)
-        let insideRun = WorkoutRecord(
-            healthKitUUID: UUID(),
-            activity: .running,
-            startedAt: baseDate.addingTimeInterval(300),
-            endedAt: baseDate.addingTimeInterval(300 + 25 * 60),
-            activeCalories: 310,
-            distanceMeters: 4_500,
-            averageHeartRate: 162
-        )
-
-        let summary = engine.backfillWorkouts([insideRun], into: &state, at: insideRun.endedAt.addingTimeInterval(60))
-        #expect(summary.importedCount == 1)
-        #expect(state.currentWindow?.state == .inProgress)
-        #expect((state.currentWindow?.goal(for: .cardio)?.currentPoints ?? 0) > 0)
-    }
-
-    @Test("Duplicate HealthKit UUID is ignored by applyWorkout")
+    @Test("Duplicate HealthKit UUID is ignored on live applyWorkout")
     func duplicateHealthKitUUIDIgnoredOnLiveApply() {
         let engine = OverloadEngine()
         var state = PlayerState.fresh(config: .default, at: baseDate)
-        let hkUUID = UUID()
-        let workout = WorkoutRecord(
-            healthKitUUID: hkUUID,
+        let id = UUID()
+        let run = WorkoutRecord(
+            healthKitUUID: id,
             activity: .running,
             startedAt: baseDate,
             endedAt: baseDate.addingTimeInterval(15 * 60),
             activeCalories: 180
         )
 
-        let first = engine.applyWorkout(workout, to: &state, at: workout.endedAt)
+        let first = engine.applyWorkout(run, to: &state, at: run.endedAt)
         #expect(first.totalXPGained > 0)
-        let xpAfterFirst = state.totalXP
+        let xpAfter = state.totalXP
 
-        let duplicate = engine.applyWorkout(workout, to: &state, at: workout.endedAt.addingTimeInterval(5))
-        #expect(duplicate.totalXPGained == 0)
-        #expect(state.totalXP == xpAfterFirst)
-        #expect(state.totalWorkoutsCompleted == 1)
+        let dup = engine.applyWorkout(run, to: &state, at: run.endedAt.addingTimeInterval(5))
+        #expect(dup.totalXPGained == 0)
+        #expect(state.totalXP == xpAfter)
+    }
+
+    @Test("Live preview estimate produces positive ring delta without mutating state")
+    func livePreviewEstimateIsPure() {
+        let engine = OverloadEngine()
+        let state = PlayerState.fresh(config: .default, at: baseDate)
+        let est = engine.estimateLiveGain(
+            activity: .running,
+            durationSeconds: 12 * 60,
+            activeCalories: 150,
+            averageHeartRate: 155,
+            state: state
+        )
+        #expect(est.estimatedXP > 0)
+        #expect(est.estimatedRingDelta > 0)
+        #expect(est.estimatedRingDelta <= engine.config.windowSchedule.windowProgressCap)
     }
 }

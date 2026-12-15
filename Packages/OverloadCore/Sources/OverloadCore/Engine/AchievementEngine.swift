@@ -2,7 +2,6 @@ import Foundation
 
 /// Evaluates player state against data-driven `AchievementDefinition` rules.
 public enum AchievementEngine {
-    /// Returns any newly unlocked achievements (and records them on `state`).
     public static func evaluateNewUnlocks(
         state: inout PlayerState,
         at now: Date,
@@ -27,8 +26,6 @@ public enum AchievementEngine {
         switch criteria {
         case .workoutsCompleted(let count):
             state.totalWorkoutsCompleted >= count
-        case .ringsClosed(let count):
-            state.totalRingsClosed >= count
         case .windowsCompleted(let count):
             state.totalWindowsCompleted >= count
         case .windowStreak(let count):
@@ -39,10 +36,13 @@ public enum AchievementEngine {
             state.playerLevel >= level
         case .activityCount(let activity, let count):
             (state.activityCounts[activity] ?? 0) >= count
-        case .overloadFactorReached(let factor):
-            state.stats.values.contains { $0.overloadFactor + 1e-9 >= factor }
-        case .allActivitiesSampled:
-            ActivityType.allCases.allSatisfy { (state.activityCounts[$0] ?? 0) >= 1 }
+        case .strengthSetsLogged(let count):
+            state.totalSetsLogged >= count
+        case .allCoreStatsTrained:
+            Stat.allCases.allSatisfy { stat in
+                let p = state.progress(for: stat)
+                return p.level > 1 || p.lockedLevelProgress > 0 || p.totalXP > 0
+            }
         }
     }
 }

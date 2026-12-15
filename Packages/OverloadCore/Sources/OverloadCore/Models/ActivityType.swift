@@ -1,13 +1,23 @@
 import Foundation
 
-/// Supported gamified training activities mapped to Overload stats and rings.
+/// Real-world activities mapped to Overload's three stats (Strength, Cardio, Focus).
 public enum ActivityType: String, CaseIterable, Codable, Sendable, Hashable, Identifiable {
+    // Cardio (Stamina & Endurance)
     case running
     case walking
     case cycling
     case swimming
     case boxing
+    case rowing
+
+    // Strength (Health & Muscle)
     case strengthTraining
+    case functionalStrength
+
+    // Focus (Permanent, No Window)
+    case meditation
+    case yoga
+    case skillSport
 
     public var id: String { rawValue }
 
@@ -17,8 +27,24 @@ public enum ActivityType: String, CaseIterable, Codable, Sendable, Hashable, Ide
         case .walking: "Walking"
         case .cycling: "Cycling"
         case .swimming: "Swimming"
-        case .boxing: "Boxing"
-        case .strengthTraining: "Strength"
+        case .boxing: "Heavy Bag / Boxing"
+        case .rowing: "Rowing"
+        case .strengthTraining: "Strength Sets"
+        case .functionalStrength: "Functional Strength"
+        case .meditation: "Meditation"
+        case .yoga: "Yoga & Mobility"
+        case .skillSport: "Skill Sport"
+        }
+    }
+
+    public var primaryStat: Stat {
+        switch self {
+        case .running, .walking, .cycling, .swimming, .boxing, .rowing:
+            .cardio
+        case .strengthTraining, .functionalStrength:
+            .strength
+        case .meditation, .yoga, .skillSport:
+            .focus
         }
     }
 
@@ -29,65 +55,141 @@ public enum ActivityType: String, CaseIterable, Codable, Sendable, Hashable, Ide
         case .cycling: "figure.outdoor.cycle"
         case .swimming: "figure.pool.swim"
         case .boxing: "figure.boxing"
+        case .rowing: "figure.rower"
         case .strengthTraining: "figure.strengthtraining.traditional"
+        case .functionalStrength: "figure.strengthtraining.functional"
+        case .meditation: "brain.head.profile"
+        case .yoga: "figure.mind.and.body"
+        case .skillSport: "figure.golf"
         }
     }
 
     public var tagline: String {
         switch self {
-        case .running: "High-tempo Cardio & Endurance burn"
-        case .walking: "Steady Endurance builder"
-        case .cycling: "Cadence Cardio with leg drive"
-        case .swimming: "Full-body Endurance & Cardio flow"
-        case .boxing: "Explosive Cardio & Strength rounds"
-        case .strengthTraining: "Heavy Strength overload"
+        case .running: "Outdoor or treadmill endurance"
+        case .walking: "Steady low-impact stamina"
+        case .cycling: "Road or stationary spin"
+        case .swimming: "Full-body pool or open water"
+        case .boxing: "Explosive heavy bag rounds (capped per window)"
+        case .rowing: "Full-body cardio drive"
+        case .strengthTraining: "Barbell, dumbbell & machine sets"
+        case .functionalStrength: "Kettlebells, bodyweight & circuits"
+        case .meditation: "Mindful breath & calm (+1.2% / min)"
+        case .yoga: "Mobility, flow & concentration"
+        case .skillSport: "Golf, climbing, archery & precision"
+        }
+    }
+
+    public static func activities(for stat: Stat) -> [ActivityType] {
+        allCases.filter { $0.primaryStat == stat }
+    }
+}
+
+/// Specific strength movements supporting logged sets and per-window equipment variety lockout.
+public enum StrengthExercise: String, CaseIterable, Codable, Sendable, Hashable, Identifiable {
+    case benchPress
+    case deadlift
+    case squat
+    case shoulderPress
+    case latPulldown
+    case dumbbellRow
+    case kettlebellSwing
+    case pullUp
+    case dip
+    case bicepCurl
+    case legPress
+    case hipThrust
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .benchPress: "Bench Press"
+        case .deadlift: "Deadlift"
+        case .squat: "Squat"
+        case .shoulderPress: "Shoulder Press"
+        case .latPulldown: "Lat Pulldown"
+        case .dumbbellRow: "Dumbbell Row"
+        case .kettlebellSwing: "Kettlebell Swings"
+        case .pullUp: "Pull-Ups"
+        case .dip: "Dips"
+        case .bicepCurl: "Curls"
+        case .legPress: "Leg Press"
+        case .hipThrust: "Hip Thrust"
+        }
+    }
+
+    public var symbolName: String {
+        switch self {
+        case .pullUp, .dip: "figure.gymnastics"
+        case .kettlebellSwing: "figure.strengthtraining.functional"
+        default: "dumbbell.fill"
+        }
+    }
+
+    public var isBodyweight: Bool {
+        self == .pullUp || self == .dip
+    }
+
+    /// Suggested default working load (kg) for quick logging on Apple Watch.
+    public var defaultLoadKg: Double {
+        switch self {
+        case .benchPress: 60
+        case .deadlift: 100
+        case .squat: 80
+        case .shoulderPress: 30
+        case .latPulldown: 50
+        case .dumbbellRow: 24
+        case .kettlebellSwing: 16
+        case .pullUp: 0
+        case .dip: 0
+        case .bicepCurl: 16
+        case .legPress: 140
+        case .hipThrust: 80
+        }
+    }
+
+    /// Suggested default reps for quick logging on Apple Watch.
+    public var defaultReps: Int {
+        switch self {
+        case .kettlebellSwing: 14
+        case .pullUp: 8
+        case .dip: 10
+        default: 8
         }
     }
 }
 
-/// Data-driven tuning profile controlling how an activity earns XP and fills stat rings.
+/// Data-driven tuning profile controlling how an activity awards ring progress and XP.
 public struct ActivityProfile: Codable, Sendable, Equatable, Hashable {
     public let activity: ActivityType
-    /// Normalized stat weights; automatically normalized if sum != 1.0.
-    public let statWeights: [Stat: Double]
-    /// Base XP earned per active minute before intensity, window, and streak multipliers.
+    public let primaryStat: Stat
+    /// Target active minutes at Level 1 to fill an entire 33.3% window (or 10% Focus for Focus activities).
+    public let baseMinutesForFullSlice: Double
+    /// Optional fraction of a window's 33.3% slice this activity is capped at (e.g. 0.50 for Heavy Bag).
+    public let maxWindowShare: Double?
+    /// Base XP earned per active minute for overall Player Level / Rank progression.
     public let baseXPPerMinute: Double
-    /// Base ring-fill effort points earned per active minute before intensity scaling.
-    public let baseRingPointsPerMinute: Double
-    /// Bonus XP per active kilocalorie burned.
-    public let xpPerKilocalorie: Double
-    /// Bonus XP per kilometer covered (0 for non-distance activities).
-    public let xpPerKilometer: Double
+    /// Focus progress gained per minute (0.012 = 1.2% per minute) for Focus activities.
+    public let focusProgressPerMinute: Double
+    /// Optional per-session cap on Focus progress (e.g., 0.15 = 15%).
+    public let maxFocusProgressPerSession: Double?
 
     public init(
         activity: ActivityType,
-        statWeights: [Stat: Double],
+        primaryStat: Stat,
+        baseMinutesForFullSlice: Double,
+        maxWindowShare: Double? = nil,
         baseXPPerMinute: Double,
-        baseRingPointsPerMinute: Double,
-        xpPerKilocalorie: Double,
-        xpPerKilometer: Double
+        focusProgressPerMinute: Double = 0,
+        maxFocusProgressPerSession: Double? = nil
     ) {
         self.activity = activity
-        self.statWeights = statWeights
-        self.baseXPPerMinute = baseXPPerMinute
-        self.baseRingPointsPerMinute = baseRingPointsPerMinute
-        self.xpPerKilocalorie = xpPerKilocalorie
-        self.xpPerKilometer = xpPerKilometer
-    }
-
-    /// Returns weights normalized to sum to 1.0 across the three stats.
-    public var normalizedWeights: [Stat: Double] {
-        let positive = statWeights.mapValues { max(0, $0) }
-        let total = positive.values.reduce(0, +)
-        guard total > 0 else {
-            let uniform = 1.0 / Double(Stat.allCases.count)
-            return Dictionary(uniqueKeysWithValues: Stat.allCases.map { ($0, uniform) })
-        }
-        return positive.mapValues { $0 / total }
-    }
-
-    /// Primary stat receiving the largest share of XP and ring fill.
-    public var primaryStat: Stat {
-        normalizedWeights.max(by: { $0.value < $1.value })?.key ?? .cardio
+        self.primaryStat = primaryStat
+        self.baseMinutesForFullSlice = max(1, baseMinutesForFullSlice)
+        self.maxWindowShare = maxWindowShare.map { min(max($0, 0.1), 1.0) }
+        self.baseXPPerMinute = max(0, baseXPPerMinute)
+        self.focusProgressPerMinute = max(0, focusProgressPerMinute)
+        self.maxFocusProgressPerSession = maxFocusProgressPerSession
     }
 }

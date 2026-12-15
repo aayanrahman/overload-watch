@@ -2,206 +2,194 @@ import Foundation
 import Testing
 @testable import OverloadCore
 
-@Suite("Workout Window, Circle-Filling & Cooldown Loop")
+@Suite("Independent Workout Windows, 33.3% Slice, Lock-In & Recovery")
 struct WindowLifecycleTests {
     private let baseDate = Date(timeIntervalSince1970: 1_760_000_000)
 
-    @Test("Fresh player opens Window #1 in open state with three stat circles")
-    func freshPlayerStartsWithOpenWindow() {
+    @Test("Fresh player has independent Strength & Cardio windows and NO Focus window")
+    func independentWindowsAndNoFocusWindow() {
         let state = PlayerState.fresh(config: .default, at: baseDate)
-        let window = state.currentWindow
-        #expect(window != nil)
-        #expect(window?.index == 1)
-        #expect(window?.state == .open)
-        #expect(window?.goals.count == 3)
-        #expect(window?.filledGoalsCount == 0)
-        #expect(window?.countdownTarget == window?.expiresAt)
+        #expect(state.window(for: .strength)?.state == .open)
+        #expect(state.window(for: .cardio)?.state == .open)
+        #expect(state.window(for: .focus) == nil)
+        #expect(Stat.strength.accentHex == "#FBB4D0")
+        #expect(Stat.cardio.accentHex == "#85ECDA")
+        #expect(Stat.focus.accentHex == "#B799FF")
+        #expect(!Stat.focus.hasWorkoutWindow)
+        #expect(!Stat.focus.canDecay)
+        // Level 1 at 0% omits the countdown bar until the player has progress at stake
+        #expect(!state.shouldShowWindowCountdownBar(for: .strength))
+        #expect(!state.shouldShowWindowCountdownBar(for: .cardio))
     }
 
-    @Test("Partial workout moves window from open to inProgress and fills circles")
-    func partialWorkoutMovesToInProgress() {
+    @Test("Partial Cardio workout sets inProgress, triggers early-exit warning, and leaves Strength untouched")
+    func partialCardioTriggersLockInWarningWithoutTouchingStrength() {
         let engine = OverloadEngine()
         var state = PlayerState.fresh(config: .default, at: baseDate)
 
         let shortRun = WorkoutRecord(
             activity: .running,
             startedAt: baseDate.addingTimeInterval(60),
-            endedAt: baseDate.addingTimeInterval(60 + 10 * 60),
-            activeCalories: 110,
-            distanceMeters: 1_800,
-            averageHeartRate: 150
+            endedAt: baseDate.addingTimeInterval(60 + 8 * 60),
+            activeCalories: 95,
+            distanceMeters: 1_400,
+            averageHeartRate: 145
         )
-
         let summary = engine.applyWorkout(shortRun, to: &state, at: shortRun.endedAt)
+        #expect(summary.primaryStat == .cardio)
         #expect(summary.wasInsideActiveWindow)
-        #expect(!summary.windowCompleted)
-        #expect(state.currentWindow?.state == .inProgress)
-        #expect((state.currentWindow?.goal(for: .cardio)?.currentPoints ?? 0) > 0)
-        #expect((state.currentWindow?.goal(for: .endurance)?.currentPoints ?? 0) > 0)
-        #expect(summary.windowMultiplierApplied == engine.config.windowSchedule.activeWindowXPMultiplier)
+        #expect(!summary.windowLockedIn)
+        #expect(summary.needsFinishToLockIn)
+        #expect(state.window(for: .cardio)?.state == .inProgress)
+        #expect(state.window(for: .strength)?.state == .open)
+        #expect(state.shouldShowWindowCountdownBar(for: .cardio))
+        #expect(engine.earlyExitWarning(for: .cardio, state: state) != nil)
+        #expect(engine.earlyExitWarning(for: .strength, state: state) == nil)
     }
 
-    @Test("Filling all three circles completes the window, awards bonus XP, and enters cooldown")
-    func fillingAllCirclesCompletesWindowAndStartsCooldown() {
+    @Test("Crossing the white tick locks in gains, turns ring white, starts ~24h cooldown, and reopens next window")
+    func crossingWhiteTickLocksInAndStartsCooldown() {
         let engine = OverloadEngine()
         var state = PlayerState.fresh(config: .default, at: baseDate)
 
-        // Cardio + Endurance heavy run
-        let run = WorkoutRecord(
+        let fullRun = WorkoutRecord(
             activity: .running,
-            startedAt: baseDate.addingTimeInterval(60),
-            endedAt: baseDate.addingTimeInterval(60 + 45 * 60),
-            activeCalories: 520,
-            distanceMeters: 8_000,
-            averageHeartRate: 165
+            startedAt: baseDate,
+            endedAt: baseDate.addingTimeInterval(26 * 60),
+            activeCalories: 320,
+            distanceMeters: 4_500,
+            averageHeartRate: 160
         )
-        let firstSummary = engine.applyWorkout(run, to: &state, at: run.endedAt)
-        #expect(firstSummary.ringsClosedThisWorkout.contains(.cardio))
-        #expect(firstSummary.ringsClosedThisWorkout.contains(.endurance))
-        #expect(!firstSummary.windowCompleted)
-        #expect(state.currentWindow?.state == .inProgress)
+        let summary = engine.applyWorkout(fullRun, to: &state, at: fullRun.endedAt)
+        #expect(summary.windowLockedIn)
+        #expect(!summary.needsFinishToLockIn)
+        #expect(state.window(for: .cardio)?.state == .completed)
+        #expect(state.window(for: .cardio)?.state.showsLockedWhiteRing == true)
+        #expect(abs(state.progress(for: .cardio).lockedLevelProgress - (1.0 / 3.0)) < 1e-3)
+        // Strength window remains completely independent and open
+        #expect(state.window(for: .strength)?.state == .open)
 
-        // Strength session to close the final circle
-        let liftStart = run.endedAt.addingTimeInterval(300)
-        let lift = WorkoutRecord(
-            activity: .strengthTraining,
-            startedAt: liftStart,
-            endedAt: liftStart.addingTimeInterval(35 * 60),
-            activeCalories: 260,
-            averageHeartRate: 135
-        )
-        let secondSummary = engine.applyWorkout(lift, to: &state, at: lift.endedAt)
-        #expect(secondSummary.ringsClosedThisWorkout.contains(.strength))
-        #expect(secondSummary.windowCompleted)
-        #expect(state.currentWindow?.state == .completed)
-        #expect(state.totalWindowsCompleted == 1)
-        #expect(state.streak.currentWindowStreak == 1)
-        #expect(state.windowHistory.count == 1)
-        #expect(state.windowHistory.first?.finalState == .completed)
-
-        // Transition into explicit cooldown state and verify countdown target
-        let entered = engine.beginCooldown(state: &state, at: lift.endedAt.addingTimeInterval(5))
+        // Acknowledge completion -> resting cooldown
+        let entered = engine.acknowledgeWindowTransition(for: .cardio, state: &state, at: fullRun.endedAt.addingTimeInterval(5))
         #expect(entered)
-        #expect(state.currentWindow?.state == .cooldown)
+        #expect(state.window(for: .cardio)?.state == .cooldown)
+        #expect(state.window(for: .cardio)?.state.showsLockedWhiteRing == true)
 
-        let expectedCooldownEnd = lift.endedAt.addingTimeInterval(
-            engine.config.windowSchedule.cooldownAfterCompletionSeconds
-        )
-        #expect(state.currentWindow?.cooldownEndsAt == expectedCooldownEnd)
-        #expect(state.currentWindow?.countdownTarget == expectedCooldownEnd)
+        // Cooldown lasts ~24h by default
+        let expectedEnd = fullRun.endedAt.addingTimeInterval(engine.config.windowSchedule.cooldownAfterCompletionSeconds)
+        #expect(state.window(for: .cardio)?.cooldownEndsAt == expectedEnd)
 
-        // Before cooldown ends, window remains in cooldown
-        let midCooldown = lift.endedAt.addingTimeInterval(3600)
-        _ = engine.refresh(state: &state, at: midCooldown)
-        #expect(state.currentWindow?.state == .cooldown)
-        #expect((state.currentWindow?.timeRemaining(at: midCooldown) ?? 0) > 0)
+        // Halfway through cooldown: still resting
+        _ = engine.refresh(state: &state, at: fullRun.endedAt.addingTimeInterval(12 * 3600))
+        #expect(state.window(for: .cardio)?.state == .cooldown)
 
-        // Once cooldown elapses, Window #2 opens automatically with ramped targets
-        let afterCooldown = expectedCooldownEnd.addingTimeInterval(1)
-        let (event, _) = engine.refresh(state: &state, at: afterCooldown)
-        #expect(event.openedNewWindow?.index == 2)
-        #expect(state.currentWindow?.index == 2)
-        #expect(state.currentWindow?.state == .open)
+        // After cooldown elapses: Window #2 opens with lockedStartProgress = 33.3% and white tick at 66.7%
+        let report = engine.refresh(state: &state, at: expectedEnd.addingTimeInterval(1))
+        #expect(report.openedWindows.contains(where: { $0.stat == .cardio && $0.index == 2 }))
+        let nextWindow = state.window(for: .cardio)
+        #expect(nextWindow?.state == .open)
+        #expect(abs((nextWindow?.lockedStartProgress ?? 0) - (1.0 / 3.0)) < 1e-3)
+        #expect(abs((nextWindow?.targetTickProgress ?? 0) - (2.0 / 3.0)) < 1e-3)
     }
 
-    @Test("Off-window workout during cooldown earns reduced XP and does not fill circles")
-    func offWindowWorkoutDuringCooldown() {
+    @Test("Optional protein / recovery shortcut halves cooldown down to safety floor and applies once")
+    func recoveryShortcutReducesCooldownOnce() {
         let engine = OverloadEngine()
         var state = PlayerState.fresh(config: .default, at: baseDate)
 
-        // Force window into cooldown
-        let completed = WorkoutRecord(
-            activity: .boxing,
+        let fullRun = WorkoutRecord(
+            activity: .running,
             startedAt: baseDate,
-            endedAt: baseDate.addingTimeInterval(60 * 60),
-            activeCalories: 700,
-            averageHeartRate: 170
+            endedAt: baseDate.addingTimeInterval(26 * 60),
+            activeCalories: 320,
+            averageHeartRate: 162
         )
-        _ = engine.applyWorkout(completed, to: &state, at: completed.endedAt)
-        _ = engine.beginCooldown(state: &state, at: completed.endedAt.addingTimeInterval(10))
-        #expect(state.currentWindow?.state == .cooldown)
+        _ = engine.applyWorkout(fullRun, to: &state, at: fullRun.endedAt)
+        #expect(state.window(for: .cardio)?.state == .completed)
 
-        let cooldownWalk = WorkoutRecord(
-            activity: .walking,
-            startedAt: completed.endedAt.addingTimeInterval(600),
-            endedAt: completed.endedAt.addingTimeInterval(600 + 20 * 60),
-            activeCalories: 90,
-            distanceMeters: 1_500
+        let savedSeconds = engine.applyRecoveryShortcut(
+            for: .cardio,
+            state: &state,
+            at: fullRun.endedAt.addingTimeInterval(300)
         )
-        let offSummary = engine.applyWorkout(cooldownWalk, to: &state, at: cooldownWalk.endedAt)
-        #expect(!offSummary.wasInsideActiveWindow)
-        #expect(offSummary.windowMultiplierApplied == engine.config.windowSchedule.offWindowXPMultiplier)
-        #expect(offSummary.totalXPGained > 0)
-        #expect(offSummary.ringPointsGainedByStat.isEmpty)
-        #expect(state.currentWindow?.state == .cooldown)
+        // Default 24h cooldown cut by 50% -> 12h (saves 12h = 43,200s)
+        #expect(abs((savedSeconds ?? 0) - 12 * 3600) < 1e-6)
+        #expect(state.window(for: .cardio)?.proteinRecoveryApplied == true)
+
+        // Cannot apply a second time in the same cooldown
+        let secondTry = engine.applyRecoveryShortcut(
+            for: .cardio,
+            state: &state,
+            at: fullRun.endedAt.addingTimeInterval(600)
+        )
+        #expect(secondTry == nil)
     }
 
-    @Test("Expiring an incomplete window transitions to missed, breaks streak, and schedules cooldown")
-    func expiringIncompleteWindowBecomesMissed() {
+    @Test("Window closing soon warning triggers inside configured threshold")
+    func closingSoonWarningTriggersNearExpiry() {
         let engine = OverloadEngine()
         var state = PlayerState.fresh(config: .default, at: baseDate)
-        state.streak.currentWindowStreak = 4
-        state.streak.longestWindowStreak = 4
 
-        let expiresAt = state.currentWindow!.expiresAt
-        // Check 1 minute after expiry (still inside missed cooldown)
-        let afterExpiry = expiresAt.addingTimeInterval(60)
-        let (event, _) = engine.refresh(state: &state, at: afterExpiry)
+        // Give Cardio banked progress so countdown warning applies
+        state.stats[.cardio]?.lockedLevelProgress = 1.0 / 3.0
+        let expiresAt = state.window(for: .cardio)!.expiresAt
 
-        #expect(event.missedWindow?.finalState == .missed)
-        #expect(state.currentWindow?.state == .missed)
-        #expect(state.streak.currentWindowStreak == 0)
-        #expect(state.streak.longestWindowStreak == 4)
-
-        // Acknowledge missed banner -> cooldown
-        let entered = engine.beginCooldown(state: &state, at: afterExpiry.addingTimeInterval(10))
-        #expect(entered)
-        #expect(state.currentWindow?.state == .cooldown)
-
-        // After missed cooldown finishes -> opens Window #2
-        let afterMissedCooldown = state.currentWindow!.cooldownEndsAt.addingTimeInterval(1)
-        let (nextEvent, _) = engine.refresh(state: &state, at: afterMissedCooldown)
-        #expect(nextEvent.openedNewWindow?.index == 2)
-        #expect(state.currentWindow?.state == .open)
+        // 4 hours before expiry (default warning threshold is 8h)
+        let nearExpiry = expiresAt.addingTimeInterval(-4 * 3600)
+        let report = engine.refresh(state: &state, at: nearExpiry)
+        #expect(report.closingSoonStats.contains(.cardio))
+        #expect(state.readiness(at: nearExpiry, config: engine.config) == .windowClosing)
     }
 
-    @Test("Manual window completion respects autoCompleteWhenAllRingsFilled = false")
-    func manualWindowCompletion() {
-        var schedule = WindowScheduleConfig(autoCompleteWhenAllRingsFilled: false)
-        schedule = WindowScheduleConfig(
-            windowDurationSeconds: 3600,
-            cooldownAfterCompletionSeconds: 3600,
-            autoCompleteWhenAllRingsFilled: false
-        )
-        let config = OverloadConfig(
-            statLevelCurve: OverloadConfig.default.statLevelCurve,
-            playerLevelCurve: OverloadConfig.default.playerLevelCurve,
-            ranks: OverloadConfig.defaultRanks,
-            activityProfiles: OverloadConfig.defaultActivityProfiles,
-            windowSchedule: schedule,
-            progressiveOverload: OverloadConfig.default.progressiveOverload,
-            decay: OverloadConfig.default.decay,
-            streak: OverloadConfig.default.streak,
-            achievements: OverloadConfig.defaultAchievements
-        )
-        let engine = OverloadEngine(config: config)
-        var state = PlayerState.fresh(config: config, at: baseDate)
+    @Test("Completing 3 consecutive Cardio windows levels Cardio from Level 1/4 to Level 2/4")
+    func threeConsecutiveWindowsLevelUpStat() {
+        let engine = OverloadEngine()
+        var state = PlayerState.fresh(config: .default, at: baseDate)
+        var cursor = baseDate
 
-        let hugeBoxing = WorkoutRecord(
-            activity: .boxing,
-            startedAt: baseDate,
-            endedAt: baseDate.addingTimeInterval(55 * 60),
-            activeCalories: 700,
-            averageHeartRate: 170
-        )
-        let summary = engine.applyWorkout(hugeBoxing, to: &state, at: hugeBoxing.endedAt)
-        #expect(!summary.windowCompleted)
-        #expect(state.currentWindow?.allGoalsFilled == true)
-        #expect(state.currentWindow?.state == .inProgress)
+        for windowNum in 1...3 {
+            let run = WorkoutRecord(
+                activity: .running,
+                startedAt: cursor,
+                endedAt: cursor.addingTimeInterval(30 * 60),
+                activeCalories: 360,
+                distanceMeters: 5_000,
+                averageHeartRate: 165
+            )
+            let summary = engine.applyWorkout(run, to: &state, at: run.endedAt)
+            #expect(summary.windowLockedIn)
+            if windowNum == 3 {
+                #expect(summary.statLevelUp == 2...2)
+            }
+            // Jump past cooldown to open next window
+            cursor = state.window(for: .cardio)!.cooldownEndsAt.addingTimeInterval(60)
+            _ = engine.refresh(state: &state, at: cursor)
+        }
 
-        let finish = engine.finishActiveWindow(state: &state, at: hugeBoxing.endedAt.addingTimeInterval(5))
-        #expect(finish.completed)
-        #expect(finish.bonusXP == schedule.windowCompletionBonusXP)
-        #expect(state.currentWindow?.state == .completed)
+        #expect(state.progress(for: .cardio).level == 2)
+        #expect(state.progress(for: .cardio).levelLabel == "Level 2/4")
+    }
+
+    @Test("Level 1 unstarted baseline rolls over cleanly without missed-window decay")
+    func unstartedBaselineRollsWithoutDecay() {
+        let engine = OverloadEngine()
+        var state = PlayerState.fresh(config: .default, at: baseDate)
+        let afterExpiry = state.window(for: .strength)!.expiresAt.addingTimeInterval(60)
+        let report = engine.refresh(state: &state, at: afterExpiry)
+        #expect(report.missedWindows.isEmpty)
+        #expect(report.decayOutcomes.isEmpty)
+        #expect(state.window(for: .strength)?.state == .open)
+        #expect(state.window(for: .strength)?.index == 2)
+    }
+
+    @Test("Open window draining capsule fraction tracks 1.0 to 0.0 accurately")
+    func drainingCapsuleFraction() {
+        let state = PlayerState.fresh(config: .default, at: baseDate)
+        let window = state.window(for: .cardio)!
+        #expect(abs(window.openTimeFractionRemaining(at: baseDate) - 1.0) < 1e-6)
+        let halfway = baseDate.addingTimeInterval(24 * 3600)
+        #expect(abs(window.openTimeFractionRemaining(at: halfway) - 0.5) < 1e-6)
+        let expired = baseDate.addingTimeInterval(49 * 3600)
+        #expect(window.openTimeFractionRemaining(at: expired) == 0.0)
     }
 }

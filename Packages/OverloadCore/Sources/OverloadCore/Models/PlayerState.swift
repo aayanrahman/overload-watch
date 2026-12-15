@@ -1,49 +1,66 @@
 import Foundation
 
-/// Per-stat progression, level, and progressive overload state.
+/// Per-stat progression, level (1...4 or 5 Peak), banked ring progress, and progressive overload state.
 public struct StatProgress: Codable, Sendable, Equatable, Hashable {
     public let stat: Stat
-    public var totalXP: Double
+    /// Current stat level (`1...maxLevel`, default `1...4`, naturally unlockable to `5`).
     public var level: Int
-    public var xpIntoLevel: Double
-    public var xpForNextLevel: Double
-    /// Progressive overload multiplier applied to this stat's window ring targets (>= minMultiplier).
+    public var maxLevel: Int
+    /// Banked progress toward the next level (`0.0..<1.0`, or `1.0` when capped at max level).
+    public var lockedLevelProgress: Double
+    /// Lifetime XP accumulated in this stat.
+    public var totalXP: Double
+    /// Progressive overload multiplier (`>= minMultiplier`, scales up as performance beats baseline).
     public var overloadFactor: Double
-    /// Number of consecutive completed windows where this stat's ring was filled.
-    public var consecutiveFilledWindows: Int
+    /// Rolling performance baseline (EMA of recent session effort scores) used for overload & diminishing returns.
+    public var rollingBaselineScore: Double
+    public var consecutiveCompletedWindows: Int
+    public var consecutiveMissedWindows: Int
     public var lastTrainedAt: Date?
 
     public init(
         stat: Stat,
-        totalXP: Double = 0,
         level: Int = 1,
-        xpIntoLevel: Double = 0,
-        xpForNextLevel: Double = 100,
+        maxLevel: Int = 4,
+        lockedLevelProgress: Double = 0,
+        totalXP: Double = 0,
         overloadFactor: Double = 1.0,
-        consecutiveFilledWindows: Int = 0,
+        rollingBaselineScore: Double = 0,
+        consecutiveCompletedWindows: Int = 0,
+        consecutiveMissedWindows: Int = 0,
         lastTrainedAt: Date? = nil
     ) {
         self.stat = stat
+        self.maxLevel = max(1, maxLevel)
+        self.level = min(max(1, level), self.maxLevel)
+        self.lockedLevelProgress = min(max(lockedLevelProgress, 0), 1.0)
         self.totalXP = max(0, totalXP)
-        self.level = max(1, level)
-        self.xpIntoLevel = max(0, xpIntoLevel)
-        self.xpForNextLevel = max(1, xpForNextLevel)
-        self.overloadFactor = max(0.5, overloadFactor)
-        self.consecutiveFilledWindows = max(0, consecutiveFilledWindows)
+        self.overloadFactor = max(0.35, overloadFactor)
+        self.rollingBaselineScore = max(0, rollingBaselineScore)
+        self.consecutiveCompletedWindows = max(0, consecutiveCompletedWindows)
+        self.consecutiveMissedWindows = max(0, consecutiveMissedWindows)
         self.lastTrainedAt = lastTrainedAt
     }
 
-    public var levelProgress: Double {
-        min(max(xpIntoLevel / max(xpForNextLevel, 1), 0), 1.0)
+    public var isAtMaxLevel: Bool {
+        level >= maxLevel && lockedLevelProgress >= 0.9999
     }
 
-    /// Human-readable overload delta percentage, e.g. "+15%" or "-5%".
+    /// True when at Level 1 with zero banked progress (nothing at risk of decay yet).
+    public var isUnstartedBaseline: Bool {
+        level == 1 && lockedLevelProgress < 1e-4
+    }
+
+    public var levelLabel: String {
+        "Level \(level)/\(maxLevel)"
+    }
+
     public var overloadPercentDelta: Int {
         Int(((overloadFactor - 1.0) * 100.0).rounded())
     }
 }
 
-/// Overall player rank tier derived from Player Level.
+/// Overall player rank tier derived from overall Player Level.
 public struct PlayerRank: Codable, Sendable, Equatable, Hashable {
     public let title: String
     public let minimumLevel: Int
@@ -56,7 +73,24 @@ public struct PlayerRank: Codable, Sendable, Equatable, Hashable {
     }
 }
 
-/// Window completion and daily training streak tracking.
+/// High-level readiness label shown in the app header (original Overload wording).
+public enum ReadinessStatus: String, Codable, Sendable, Equatable, Hashable {
+    case ready
+    case recovering
+    case windowClosing
+    case freezeActive
+
+    public var displayTitle: String {
+        switch self {
+        case .ready: "Ready"
+        case .recovering: "Recovering"
+        case .windowClosing: "Window Closing"
+        case .freezeActive: "Rest Freeze"
+        }
+    }
+}
+
+/// Window completion and daily activity streak tracking.
 public struct StreakState: Codable, Sendable, Equatable, Hashable {
     public var currentWindowStreak: Int
     public var longestWindowStreak: Int
@@ -96,61 +130,68 @@ public struct UnlockedAchievement: Codable, Sendable, Equatable, Hashable, Ident
 /// Complete serializable state of a player's Overload profile.
 public struct PlayerState: Codable, Sendable, Equatable {
     public var stats: [Stat: StatProgress]
+    /// Independent workout windows for `.strength` and `.cardio` (`.focus` never has a window).
+    public var windows: [Stat: WorkoutWindow]
+    /// Per-exercise rolling volume baselines for progressive overload on logged strength sets.
+    public var exerciseBaselines: [StrengthExercise: Double]
+    /// Optional Rest / Injury Freeze end date that pauses window expiry and decay.
+    public var freezeUntil: Date?
+
     public var totalXP: Double
     public var playerLevel: Int
     public var xpIntoPlayerLevel: Double
     public var xpForNextPlayerLevel: Double
     public var playerRank: PlayerRank
     public var streak: StreakState
-    public var currentWindow: WorkoutWindow?
     public var windowHistory: [WindowHistoryEntry]
     public var unlockedAchievements: [UnlockedAchievement]
     public var activityCounts: [ActivityType: Int]
     public var totalWorkoutsCompleted: Int
+    public var totalSetsLogged: Int
     public var totalDurationSeconds: TimeInterval
-    public var totalRingsClosed: Int
     public var totalWindowsCompleted: Int
     public var processedHealthKitUUIDs: Set<UUID>
-    public var lastDecayEvaluatedAt: Date?
     public var lastWorkoutAt: Date?
 
     public init(
         stats: [Stat: StatProgress],
+        windows: [Stat: WorkoutWindow] = [:],
+        exerciseBaselines: [StrengthExercise: Double] = [:],
+        freezeUntil: Date? = nil,
         totalXP: Double = 0,
         playerLevel: Int = 1,
         xpIntoPlayerLevel: Double = 0,
         xpForNextPlayerLevel: Double = 250,
         playerRank: PlayerRank,
         streak: StreakState = StreakState(),
-        currentWindow: WorkoutWindow? = nil,
         windowHistory: [WindowHistoryEntry] = [],
         unlockedAchievements: [UnlockedAchievement] = [],
         activityCounts: [ActivityType: Int] = [:],
         totalWorkoutsCompleted: Int = 0,
+        totalSetsLogged: Int = 0,
         totalDurationSeconds: TimeInterval = 0,
-        totalRingsClosed: Int = 0,
         totalWindowsCompleted: Int = 0,
         processedHealthKitUUIDs: Set<UUID> = [],
-        lastDecayEvaluatedAt: Date? = nil,
         lastWorkoutAt: Date? = nil
     ) {
         self.stats = stats
+        self.windows = windows
+        self.exerciseBaselines = exerciseBaselines
+        self.freezeUntil = freezeUntil
         self.totalXP = totalXP
         self.playerLevel = playerLevel
         self.xpIntoPlayerLevel = xpIntoPlayerLevel
         self.xpForNextPlayerLevel = xpForNextPlayerLevel
         self.playerRank = playerRank
         self.streak = streak
-        self.currentWindow = currentWindow
         self.windowHistory = windowHistory
         self.unlockedAchievements = unlockedAchievements
         self.activityCounts = activityCounts
         self.totalWorkoutsCompleted = totalWorkoutsCompleted
+        self.totalSetsLogged = totalSetsLogged
         self.totalDurationSeconds = totalDurationSeconds
-        self.totalRingsClosed = totalRingsClosed
         self.totalWindowsCompleted = totalWindowsCompleted
         self.processedHealthKitUUIDs = processedHealthKitUUIDs
-        self.lastDecayEvaluatedAt = lastDecayEvaluatedAt
         self.lastWorkoutAt = lastWorkoutAt
     }
 
@@ -162,28 +203,63 @@ public struct PlayerState: Codable, Sendable, Equatable {
         stats[stat] ?? StatProgress(stat: stat)
     }
 
+    public func window(for stat: Stat) -> WorkoutWindow? {
+        guard stat.hasWorkoutWindow else { return nil }
+        return windows[stat]
+    }
+
+    public func isFrozen(at now: Date) -> Bool {
+        guard let freezeUntil else { return false }
+        return now < freezeUntil
+    }
+
+    public func readiness(at now: Date, config: OverloadConfig = .default) -> ReadinessStatus {
+        if isFrozen(at: now) { return .freezeActive }
+        for stat in Stat.windowedStats {
+            if let w = windows[stat],
+               w.isClosingSoon(at: now, warningThreshold: config.windowSchedule.closingWarningSeconds),
+               !progress(for: stat).isUnstartedBaseline
+            {
+                return .windowClosing
+            }
+        }
+        let allResting = Stat.windowedStats.allSatisfy { windows[$0]?.state.showsLockedWhiteRing == true }
+        return allResting ? .recovering : .ready
+    }
+
+    /// True if the Strength or Cardio card should display the draining `Workout window` sub-card.
+    /// Level 1 at 0% (unstarted baseline) with no session progress omits the decay bar until trained.
+    public func shouldShowWindowCountdownBar(for stat: Stat) -> Bool {
+        guard stat.hasWorkoutWindow, let w = windows[stat], w.state.isActiveForTraining else {
+            return false
+        }
+        let prog = progress(for: stat)
+        if prog.isUnstartedBaseline && w.sessionProgress < 1e-4 {
+            return false
+        }
+        return true
+    }
+
     public var unlockedAchievementIDs: Set<String> {
         Set(unlockedAchievements.map(\.id))
     }
 
     public static func fresh(config: OverloadConfig = .default, at now: Date? = nil) -> PlayerState {
-        let statLevel = LevelCurve.evaluate(xp: 0, curve: config.statLevelCurve)
         let playerEval = LevelCurve.evaluate(xp: 0, curve: config.playerLevelCurve)
         let initialStats = Dictionary(uniqueKeysWithValues: Stat.allCases.map { stat in
             (
                 stat,
                 StatProgress(
                     stat: stat,
+                    level: 1,
+                    maxLevel: config.defaultMaxStatLevel,
+                    lockedLevelProgress: 0,
                     totalXP: 0,
-                    level: statLevel.level,
-                    xpIntoLevel: statLevel.xpIntoLevel,
-                    xpForNextLevel: statLevel.xpForNextLevel,
-                    overloadFactor: 1.0,
-                    consecutiveFilledWindows: 0,
-                    lastTrainedAt: nil
+                    overloadFactor: 1.0
                 )
             )
         })
+
         var state = PlayerState(
             stats: initialStats,
             totalXP: 0,
@@ -192,14 +268,17 @@ public struct PlayerState: Codable, Sendable, Equatable {
             xpForNextPlayerLevel: playerEval.xpForNextLevel,
             playerRank: config.rank(forLevel: playerEval.level)
         )
+
         if let now {
-            state.currentWindow = WindowScheduler.openNewWindow(
-                index: 1,
-                at: now,
-                stats: state.stats,
-                config: config
-            )
-            state.lastDecayEvaluatedAt = now
+            for stat in Stat.windowedStats {
+                state.windows[stat] = WindowScheduler.openNewWindow(
+                    for: stat,
+                    index: 1,
+                    at: now,
+                    statProgress: state.progress(for: stat),
+                    config: config
+                )
+            }
         }
         return state
     }

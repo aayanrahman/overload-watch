@@ -1,127 +1,98 @@
 import Foundation
 
-/// Summary of gentle decay applied after a period of inactivity.
-public struct DecayReport: Sendable, Equatable {
-    public let xpLostByStat: [Stat: Double]
-    public let overloadFactorDeltaByStat: [Stat: Double]
-    public let totalXPLost: Double
-    public let evaluatedAt: Date
+/// Outcome of evaluating missed-window decay for a single stat.
+public struct StatDecayOutcome: Sendable, Equatable {
+    public let stat: Stat
+    public let progressLost: Double
+    public let previousLevel: Int
+    public let newLevel: Int
 
-    public var didDecay: Bool {
-        totalXPLost > 0 || overloadFactorDeltaByStat.values.contains(where: { $0 < 0 })
+    public var didLoseLevel: Bool {
+        newLevel < previousLevel
     }
 }
 
-/// Computes progressive overload ring targets and gentle inactivity decay.
+/// Computes progressive overload multipliers, diminishing returns on light effort,
+/// and missed-window decay (including level drops).
 public enum ProgressiveOverloadEngine {
-    /// Calculates the ring target points for a stat inside a new workout window.
-    public static func ringTarget(
-        baseTargetPoints: Double,
-        statProgress: StatProgress,
+    /// Computes the overload multiplier (`minOverloadMultiplier...maxOverloadMultiplier`) comparing
+    /// `sessionEffort` against the player's rolling baseline and current level difficulty floor.
+    public static func evaluateOverloadMultiplier(
+        sessionEffort: Double,
+        rollingBaseline: Double,
+        statLevel: Int,
         config: ProgressiveOverloadConfig
-    ) -> (targetPoints: Double, effectiveMultiplier: Double) {
-        let clampedOverload = min(max(statProgress.overloadFactor, config.minMultiplier), config.maxMultiplier)
-        let levelBonus = 1.0 + Double(max(0, statProgress.level - 1)) * config.levelScalingPerLevel
-        let effectiveMultiplier = clampedOverload * levelBonus
-        let target = (baseTargetPoints * effectiveMultiplier).rounded()
-        return (max(10, target), clampedOverload)
-    }
+    ) -> Double {
+        guard sessionEffort > 0 else { return config.minOverloadMultiplier }
+        let levelFloor = config.levelDifficultyMultiplier(forLevel: statLevel)
+        let reference = max(rollingBaseline, levelFloor)
+        guard reference > 0 else { return 1.0 }
 
-    /// Increases overload factor for stats whose rings were filled in a completed window.
-    public static func applyWindowCompletionOverload(
-        window: WorkoutWindow,
-        stats: inout [Stat: StatProgress],
-        config: ProgressiveOverloadConfig
-    ) {
-        for goal in window.goals where goal.isFilled {
-            guard var progress = stats[goal.stat] else { continue }
-            progress.consecutiveFilledWindows += 1
-            let nextFactor = progress.overloadFactor + config.stepUpPerFilledWindow
-            progress.overloadFactor = min(nextFactor, config.maxMultiplier)
-            stats[goal.stat] = progress
+        let ratio = sessionEffort / reference
+        if ratio >= config.prThresholdRatio {
+            let bonus = (ratio - 1.0) * 0.5
+            return min(config.maxOverloadMultiplier, max(1.05, 1.0 + bonus))
+        } else if ratio >= config.underloadThresholdRatio {
+            return 1.0
+        } else {
+            let fraction = ratio / max(0.01, config.underloadThresholdRatio)
+            let scaled = config.minOverloadMultiplier + fraction * (1.0 - config.minOverloadMultiplier)
+            return min(0.99, max(config.minOverloadMultiplier, scaled))
         }
     }
 
-    /// Gently eases overload targets down when a window expires missed.
-    public static func applyMissedWindowEaseOff(
-        window: WorkoutWindow,
-        stats: inout [Stat: StatProgress],
-        config: ProgressiveOverloadConfig
-    ) {
-        for goal in window.goals where !goal.isFilled {
-            guard var progress = stats[goal.stat] else { continue }
-            progress.consecutiveFilledWindows = 0
-            let nextFactor = progress.overloadFactor - config.stepDownOnMissedWindow
-            progress.overloadFactor = max(nextFactor, config.minMultiplier)
-            stats[goal.stat] = progress
+    /// Updates an exponential moving average baseline after a session or logged set.
+    public static func updatedBaseline(
+        current: Double,
+        observed: Double,
+        alpha: Double
+    ) -> Double {
+        guard observed > 0 else { return current }
+        if current <= 0 {
+            return observed
         }
+        return current * (1.0 - alpha) + observed * alpha
     }
 
-    /// Applies gentle inactivity decay across stats that have exceeded the grace period.
-    public static func applyGentleDecay(
-        to state: inout PlayerState,
-        at now: Date,
+    /// Applies one missed-window decay step to a stat (if `consecutiveMissedWindows >= threshold`).
+    public static func applyMissedWindowDecay(
+        to statProgress: inout StatProgress,
         config: OverloadConfig
-    ) -> DecayReport {
-        let decayConfig = config.decay
-        let overloadConfig = config.progressiveOverload
-        let graceSeconds = decayConfig.gracePeriodHours * 3600.0
-
-        var xpLostByStat: [Stat: Double] = [:]
-        var overloadDeltaByStat: [Stat: Double] = [:]
-        var totalLost = 0.0
-
-        for stat in Stat.allCases {
-            guard var progress = state.stats[stat],
-                  let lastTrained = progress.lastTrainedAt
-            else { continue }
-
-            let decayStart = lastTrained.addingTimeInterval(graceSeconds)
-            guard now > decayStart else { continue }
-
-            let effectiveSince = max(decayStart, state.lastDecayEvaluatedAt ?? decayStart)
-            let elapsedSeconds = now.timeIntervalSince(effectiveSince)
-            guard elapsedSeconds > 0 else { continue }
-
-            let elapsedDays = elapsedSeconds / 86_400.0
-
-            // 1. Gentle XP decay
-            let currentEval = LevelCurve.evaluate(xp: progress.totalXP, curve: config.statLevelCurve)
-            let rawLoss = currentEval.xpForNextLevel * decayConfig.dailyXPLossFractionOfLevel * elapsedDays
-            let floorXP = decayConfig.canDemoteStatLevel ? 0.0 : currentEval.totalXPAtCurrentLevelStart
-            let newXP = max(floorXP, progress.totalXP - rawLoss)
-            let actualXPLoss = max(0, progress.totalXP - newXP)
-
-            if actualXPLoss > 0 {
-                progress.totalXP = newXP
-                let updatedEval = LevelCurve.evaluate(xp: newXP, curve: config.statLevelCurve)
-                progress.level = updatedEval.level
-                progress.xpIntoLevel = updatedEval.xpIntoLevel
-                progress.xpForNextLevel = updatedEval.xpForNextLevel
-                xpLostByStat[stat] = actualXPLoss
-                totalLost += actualXPLoss
-            }
-
-            // 2. Gentle overload target ease-off so returning feels welcoming
-            let oldFactor = progress.overloadFactor
-            let factorLoss = decayConfig.dailyOverloadStepDown * elapsedDays
-            let newFactor = max(overloadConfig.minMultiplier, oldFactor - factorLoss)
-            if newFactor < oldFactor {
-                progress.overloadFactor = newFactor
-                progress.consecutiveFilledWindows = 0
-                overloadDeltaByStat[stat] = newFactor - oldFactor
-            }
-
-            state.stats[stat] = progress
+    ) -> StatDecayOutcome? {
+        guard statProgress.stat.canDecay else { return nil }
+        let decay = config.decay
+        guard statProgress.consecutiveMissedWindows >= decay.missedWindowsBeforeDecay else {
+            return nil
         }
+        guard !statProgress.isUnstartedBaseline else { return nil }
 
-        state.lastDecayEvaluatedAt = now
+        let prevLevel = statProgress.level
+        let prevTotal = Double(prevLevel - 1) + statProgress.lockedLevelProgress
 
-        return DecayReport(
-            xpLostByStat: xpLostByStat,
-            overloadFactorDeltaByStat: overloadDeltaByStat,
-            totalXPLost: totalLost,
-            evaluatedAt: now
+        _ = LevelCurve.decayStatProgress(
+            &statProgress,
+            by: decay.progressLostPerDecayStep,
+            canDemoteLevel: decay.canDemoteStatLevel
+        )
+
+        let newTotal = Double(statProgress.level - 1) + statProgress.lockedLevelProgress
+        let lost = max(0, prevTotal - newTotal)
+
+        // Ease rolling baseline & overload factor gently so returning feels welcoming
+        if statProgress.rollingBaselineScore > 0 {
+            statProgress.rollingBaselineScore *= (1.0 - decay.baselineEaseFractionOnDecay)
+        }
+        statProgress.overloadFactor = max(
+            config.progressiveOverload.minOverloadMultiplier,
+            statProgress.overloadFactor - 0.05
+        )
+        statProgress.consecutiveCompletedWindows = 0
+
+        return StatDecayOutcome(
+            stat: statProgress.stat,
+            progressLost: lost,
+            previousLevel: prevLevel,
+            newLevel: statProgress.level
         )
     }
 }

@@ -1,21 +1,38 @@
 import Foundation
 
-/// Detailed breakdown returned after applying a workout to `PlayerState`.
+/// Outcome of logging a single strength set toward the Strength workout window.
+public enum StrengthSetOutcome: Sendable, Equatable {
+    /// Set succeeded and filled the Strength ring by `ringProgressDelta`.
+    case logged(
+        ringProgressDelta: Double,
+        xpGained: Double,
+        overloadMultiplier: Double,
+        windowLockedIn: Bool,
+        statLeveledUp: ClosedRange<Int>?,
+        newlyUnlockedAchievements: [AchievementDefinition]
+    )
+    /// This exercise was already completed in the current window (padlock — switch equipment).
+    case exerciseLockedForWindow(StrengthExercise)
+    /// Strength window is currently resting in cooldown.
+    case windowInCooldown
+}
+
+/// Detailed breakdown returned after applying a completed workout to `PlayerState`.
 public struct WorkoutRewardSummary: Sendable, Equatable, Identifiable {
     public var id: UUID { workout.id }
     public let workout: WorkoutRecord
-    public let xpGainedByStat: [Stat: Double]
-    public let ringPointsGainedByStat: [Stat: Double]
-    public let baseXP: Double
-    public let bonusXP: Double
+    public let primaryStat: Stat
+    public let ringProgressDelta: Double
     public let totalXPGained: Double
-    public let windowMultiplierApplied: Double
-    public let streakMultiplierApplied: Double
-    public let intensityMultiplierApplied: Double
+    public let overloadMultiplier: Double
     public let wasInsideActiveWindow: Bool
-    public let ringsClosedThisWorkout: [Stat]
-    public let windowCompleted: Bool
-    public let statLevelUps: [Stat: ClosedRange<Int>]
+    /// True if the workout crossed the crisp white target tick and locked in the window.
+    public let windowLockedIn: Bool
+    /// True if the workout left the window in progress without crossing the white tick.
+    public let needsFinishToLockIn: Bool
+    /// True if the activity hit its per-window cap (e.g. Heavy Bag cap — switch cardio).
+    public let hitActivityWindowCap: Bool
+    public let statLevelUp: ClosedRange<Int>?
     public let previousPlayerLevel: Int
     public let newPlayerLevel: Int
     public let previousRank: PlayerRank
@@ -31,8 +48,8 @@ public struct WorkoutRewardSummary: Sendable, Equatable, Identifiable {
         newRank != previousRank
     }
 
-    public var didAnyStatLevelUp: Bool {
-        !statLevelUps.isEmpty
+    public var didStatLevelUp: Bool {
+        statLevelUp != nil
     }
 }
 
@@ -46,8 +63,9 @@ public struct BackfillSummary: Sendable, Equatable {
     public let newlyUnlockedAchievements: [AchievementDefinition]
 }
 
-/// Pure, deterministic facade coordinating XP, levels, rings, workout windows,
-/// progressive overload, decay, streaks, and achievements.
+/// Pure, deterministic facade coordinating Overload's three-stat ring system (Strength, Cardio, Focus),
+/// independent 33.3% workout windows with white-tick lock-in, progressive overload, equipment variety
+/// lockouts, missed-window decay with level drops, recovery shortcuts, streaks, and achievements.
 public struct OverloadEngine: Sendable {
     public let config: OverloadConfig
 
@@ -55,79 +73,181 @@ public struct OverloadEngine: Sendable {
         self.config = config
     }
 
-    // MARK: - Window & Decay Evaluation
+    // MARK: - Window Refresh, Lock-In Warnings & Recovery
 
-    /// Advances window state (expiry / cooldown rollover) and evaluates gentle inactivity decay.
+    /// Evaluates independent Strength & Cardio windows for expiry, decay/level-drop, warnings, and rollover.
     @discardableResult
-    public func refresh(
+    public func refresh(state: inout PlayerState, at now: Date) -> WindowRefreshReport {
+        WindowScheduler.advanceAllWindows(state: &state, at: now, config: config)
+    }
+
+    /// Moves a `.completed` window into `.cooldown` or rolls a `.missed` window into a fresh `.open` window.
+    @discardableResult
+    public func acknowledgeWindowTransition(
+        for stat: Stat,
         state: inout PlayerState,
         at now: Date
-    ) -> (windowEvent: WindowTransitionEvent, decayReport: DecayReport) {
-        let decay = ProgressiveOverloadEngine.applyGentleDecay(to: &state, at: now, config: config)
-        let windowEvent = WindowScheduler.advanceState(state: &state, at: now, config: config)
-        return (windowEvent, decay)
+    ) -> Bool {
+        WindowScheduler.acknowledgeTransition(for: stat, state: &state, at: now, config: config)
     }
 
-    /// Moves a `.completed` or `.missed` window into `.cooldown` once acknowledged by the user.
+    /// Returns a warning message when the player leaves an active session before crossing the white tick.
+    public func earlyExitWarning(for stat: Stat, state: PlayerState) -> String? {
+        guard stat.hasWorkoutWindow,
+              let window = state.windows[stat],
+              window.state == .inProgress,
+              !window.hasCrossedTargetTick
+        else { return nil }
+        return "Finish the session to lock in your gains."
+    }
+
+    /// Applies the optional protein / recovery shortcut to shorten an active cooldown (once per cooldown).
+    /// Returns seconds shaved off cooldown, or `nil` if unavailable or already applied.
     @discardableResult
-    public func beginCooldown(state: inout PlayerState, at now: Date) -> Bool {
-        WindowScheduler.enterCooldown(state: &state, at: now, config: config)
+    public func applyRecoveryShortcut(
+        for stat: Stat,
+        state: inout PlayerState,
+        at now: Date
+    ) -> TimeInterval? {
+        WindowScheduler.applyRecoveryShortcut(for: stat, state: &state, at: now, config: config)
     }
 
-    /// Allows manually finishing an active window (e.g. if `autoCompleteWhenAllRingsFilled` is false,
-    /// or user explicitly locks in their window early).
-    public func finishActiveWindow(
-        state: inout PlayerState,
-        at now: Date,
-        requireAllRingsFilled: Bool = true
-    ) -> (completed: Bool, bonusXP: Double, newlyUnlocked: [AchievementDefinition]) {
-        guard let window = state.currentWindow, window.state.isActiveForTraining else {
-            return (false, 0, [])
-        }
-        if requireAllRingsFilled && !window.allGoalsFilled {
-            return (false, 0, [])
-        }
-
-        _ = WindowScheduler.markWindowCompleted(state: &state, at: now, config: config)
-        let bonus = config.windowSchedule.windowCompletionBonusXP
-        applyPlayerXP(bonus, to: &state)
-        let achievements = evaluateAndRewardAchievements(state: &state, at: now)
-        return (true, bonus, achievements)
+    /// Enables or clears the optional Rest / Injury Freeze that pauses window expiry and decay.
+    public func setRestFreeze(until date: Date?, state: inout PlayerState) {
+        state.freezeUntil = date
     }
 
     // MARK: - Live Preview Estimation
 
-    /// Estimates ring-fill points and XP for an in-progress live workout without mutating state.
+    /// Estimates ring-fill progress (`0.0...windowCap`) and XP for a live in-progress Watch workout.
     public func estimateLiveGain(
         activity: ActivityType,
         durationSeconds: TimeInterval,
         activeCalories: Double,
-        distanceMeters: Double,
         averageHeartRate: Double?,
         state: PlayerState
-    ) -> (estimatedXP: Double, ringPointsByStat: [Stat: Double]) {
-        let synthetic = WorkoutRecord(
-            activity: activity,
-            startedAt: Date(timeIntervalSince1970: 0),
-            endedAt: Date(timeIntervalSince1970: max(0, durationSeconds)),
-            activeCalories: activeCalories,
-            distanceMeters: distanceMeters,
-            averageHeartRate: averageHeartRate
-        )
-        let isActiveWindow = state.currentWindow?.state.isActiveForTraining ?? false
-        let calc = computeRawWorkoutYield(
-            workout: synthetic,
-            isActiveWindow: isActiveWindow,
-            windowStreak: state.streak.currentWindowStreak,
-            extraMultiplier: 1.0
-        )
-        return (calc.xpByStat.values.reduce(0, +), calc.ringPointsByStat)
+    ) -> (estimatedXP: Double, estimatedRingDelta: Double) {
+        let profile = config.profile(for: activity)
+        let stat = profile.primaryStat
+        let durationMinutes = max(0, durationSeconds) / 60.0
+        let intensity = config.intensityMultiplier(averageHeartRate: averageHeartRate)
+
+        if stat == .focus {
+            var focusGain = durationMinutes * profile.focusProgressPerMinute
+            if let cap = profile.maxFocusProgressPerSession {
+                focusGain = min(focusGain, cap)
+            }
+            let xp = (durationMinutes * profile.baseXPPerMinute).rounded()
+            return (xp, focusGain)
+        }
+
+        let statProg = state.progress(for: stat)
+        let levelScale = config.progressiveOverload.levelDifficultyMultiplier(forLevel: statProg.level)
+        let targetMinutes = profile.baseMinutesForFullSlice * levelScale
+        let rawSliceFraction = min(1.0, (durationMinutes * intensity) / max(1.0, targetMinutes))
+        var delta = rawSliceFraction * config.windowSchedule.windowProgressCap
+
+        if let window = state.windows[stat], window.state.isActiveForTraining {
+            if let maxShare = profile.maxWindowShare {
+                let already = window.activityProgress[activity] ?? 0
+                let capProgress = window.windowCap * maxShare
+                delta = min(delta, max(0, capProgress - already))
+            }
+            delta = min(delta, window.remainingToLockIn)
+            let xp = (durationMinutes * profile.baseXPPerMinute * config.windowSchedule.activeWindowXPMultiplier * intensity).rounded()
+            return (xp, delta)
+        }
+
+        return (0, 0)
     }
 
-    // MARK: - Applying a Completed Workout
+    // MARK: - Strength Set Logging (With Equipment Variety Lockout)
 
-    /// Applies a real workout to `state`, filling window circles, awarding XP, checking
-    /// level-ups, completing the window if all circles are filled, and unlocking achievements.
+    /// Logs a strength set on a specific piece of equipment/movement.
+    /// Enforces per-window equipment variety lockout so you rotate movements (~3 exercises close the ring).
+    public func logStrengthSet(
+        _ setRecord: StrengthSetRecord,
+        to state: inout PlayerState,
+        at now: Date? = nil
+    ) -> StrengthSetOutcome {
+        let timestamp = now ?? setRecord.loggedAt
+        _ = refresh(state: &state, at: timestamp)
+
+        guard var window = state.windows[.strength], window.state.isActiveForTraining else {
+            return .windowInCooldown
+        }
+
+        // Equipment variety lockout: each exercise can only credit once per Strength window.
+        if window.lockedExercises.contains(setRecord.exercise) {
+            return .exerciseLockedForWindow(setRecord.exercise)
+        }
+
+        var statProg = state.progress(for: .strength)
+        let baseline = state.exerciseBaselines[setRecord.exercise] ?? 0
+        let overloadMult = ProgressiveOverloadEngine.evaluateOverloadMultiplier(
+            sessionEffort: setRecord.volumeScore,
+            rollingBaseline: baseline,
+            statLevel: statProg.level,
+            config: config.progressiveOverload
+        )
+
+        // Update per-exercise rolling baseline for future progressive overload comparison
+        state.exerciseBaselines[setRecord.exercise] = ProgressiveOverloadEngine.updatedBaseline(
+            current: baseline,
+            observed: setRecord.volumeScore,
+            alpha: config.progressiveOverload.baselineSmoothingAlpha
+        )
+
+        let perExerciseShare = window.windowCap / Double(config.windowSchedule.distinctStrengthExercisesPerWindow)
+        let rawDelta = perExerciseShare * overloadMult
+        let appliedDelta = min(window.remainingToLockIn, rawDelta)
+
+        window.sessionProgress += appliedDelta
+        window.lockedExercises.insert(setRecord.exercise)
+        if window.state == .open && window.sessionProgress > 0 {
+            window.state = .inProgress
+        }
+        state.windows[.strength] = window
+
+        statProg.overloadFactor = overloadMult
+        statProg.lastTrainedAt = timestamp
+        let setXP = (35.0 * overloadMult * config.windowSchedule.activeWindowXPMultiplier).rounded()
+        statProg.totalXP += setXP
+        state.stats[.strength] = statProg
+
+        state.totalSetsLogged += setRecord.sets
+        state.lastWorkoutAt = max(state.lastWorkoutAt ?? timestamp, timestamp)
+        updateDailyStreak(state: &state, workoutDate: timestamp)
+
+        var totalXP = setXP
+        var windowLockedIn = false
+        var statLeveledUp: ClosedRange<Int>?
+
+        if window.hasCrossedTargetTick {
+            if let locked = WindowScheduler.lockInWindow(for: .strength, state: &state, at: timestamp, config: config) {
+                windowLockedIn = true
+                statLeveledUp = locked.leveledUp
+                totalXP += config.windowSchedule.windowLockInBonusXP
+            }
+        }
+
+        applyPlayerXP(totalXP, to: &state)
+        let unlocked = evaluateAndRewardAchievements(state: &state, at: timestamp)
+
+        return .logged(
+            ringProgressDelta: appliedDelta,
+            xpGained: totalXP + unlocked.map(\.bonusXP).reduce(0, +),
+            overloadMultiplier: overloadMult,
+            windowLockedIn: windowLockedIn,
+            statLeveledUp: statLeveledUp,
+            newlyUnlockedAchievements: unlocked
+        )
+    }
+
+    // MARK: - Applying a Completed Workout (Cardio, Strength, or Focus)
+
+    /// Applies a real-world workout to `state`, updating the relevant stat's ring, window lock-in,
+    /// progressive overload baseline, player XP, streaks, and achievements.
     public func applyWorkout(
         _ workout: WorkoutRecord,
         to state: inout PlayerState,
@@ -135,112 +255,143 @@ public struct OverloadEngine: Sendable {
     ) -> WorkoutRewardSummary {
         let timestamp = now ?? workout.endedAt
 
-        // Deduplicate by HealthKit UUID if already processed
+        // Deduplicate by HealthKit UUID
         if let hkID = workout.healthKitUUID, state.processedHealthKitUUIDs.contains(hkID) {
-            return WorkoutRewardSummary(
-                workout: workout,
-                xpGainedByStat: [:],
-                ringPointsGainedByStat: [:],
-                baseXP: 0,
-                bonusXP: 0,
-                totalXPGained: 0,
-                windowMultiplierApplied: 1.0,
-                streakMultiplierApplied: 1.0,
-                intensityMultiplierApplied: 1.0,
-                wasInsideActiveWindow: false,
-                ringsClosedThisWorkout: [],
-                windowCompleted: false,
-                statLevelUps: [:],
-                previousPlayerLevel: state.playerLevel,
-                newPlayerLevel: state.playerLevel,
-                previousRank: state.playerRank,
-                newRank: state.playerRank,
-                newlyUnlockedAchievements: [],
-                updatedWindow: state.currentWindow
-            )
+            return emptySummary(for: workout, state: state)
         }
 
-        // Advance window & decay state to timestamp before applying workout
         _ = refresh(state: &state, at: timestamp)
 
         let prevPlayerLevel = state.playerLevel
         let prevRank = state.playerRank
+        let profile = config.profile(for: workout.activity)
+        let stat = profile.primaryStat
 
-        let activeWindow = state.currentWindow
-        let isInsideActiveWindow = activeWindow?.state.isActiveForTraining ?? false
+        // Focus: permanent progress, no window, no cooldown, no decay
+        if stat == .focus {
+            return applyFocusWorkout(
+                workout,
+                profile: profile,
+                to: &state,
+                at: timestamp,
+                prevPlayerLevel: prevPlayerLevel,
+                prevRank: prevRank
+            )
+        }
 
-        let yield = computeRawWorkoutYield(
-            workout: workout,
-            isActiveWindow: isInsideActiveWindow,
-            windowStreak: state.streak.currentWindowStreak,
-            extraMultiplier: workout.isBackfilled ? config.backfillXPMultiplier : 1.0
+        // Strength or Cardio: independent workout window with 33.3% slice and white-tick lock-in
+        guard var window = state.windows[stat], window.state.isActiveForTraining else {
+            // Resting in cooldown — still record deduplication & workout count, no window progress
+            state.totalWorkoutsCompleted += 1
+            state.totalDurationSeconds += workout.durationSeconds
+            state.activityCounts[workout.activity, default: 0] += 1
+            if let hkID = workout.healthKitUUID {
+                state.processedHealthKitUUIDs.insert(hkID)
+            }
+            return WorkoutRewardSummary(
+                workout: workout,
+                primaryStat: stat,
+                ringProgressDelta: 0,
+                totalXPGained: 0,
+                overloadMultiplier: 1.0,
+                wasInsideActiveWindow: false,
+                windowLockedIn: false,
+                needsFinishToLockIn: false,
+                hitActivityWindowCap: false,
+                statLevelUp: nil,
+                previousPlayerLevel: prevPlayerLevel,
+                newPlayerLevel: state.playerLevel,
+                previousRank: prevRank,
+                newRank: state.playerRank,
+                newlyUnlockedAchievements: [],
+                updatedWindow: state.windows[stat]
+            )
+        }
+
+        var statProg = state.progress(for: stat)
+        let intensity = config.intensityMultiplier(averageHeartRate: workout.averageHeartRate)
+        let levelScale = config.progressiveOverload.levelDifficultyMultiplier(forLevel: statProg.level)
+
+        // Compute normalized effort score (duration * intensity / baseMinutes)
+        let sessionEffort = (workout.durationMinutes * intensity) / max(1.0, profile.baseMinutesForFullSlice)
+        let overloadMult = ProgressiveOverloadEngine.evaluateOverloadMultiplier(
+            sessionEffort: sessionEffort,
+            rollingBaseline: statProg.rollingBaselineScore,
+            statLevel: statProg.level,
+            config: config.progressiveOverload
         )
 
-        var xpGainedByStat = yield.xpByStat
-        var bonusXP = 0.0
-        var ringsClosed: [Stat] = []
-        var windowCompleted = false
-
-        // Apply ring fill to the current active window (if open / inProgress)
-        if var window = state.currentWindow, window.state.isActiveForTraining {
-            for idx in window.goals.indices {
-                let stat = window.goals[idx].stat
-                let addPoints = yield.ringPointsByStat[stat] ?? 0
-                if addPoints > 0 {
-                    let wasFilled = window.goals[idx].isFilled
-                    window.goals[idx].currentPoints += addPoints
-                    if !wasFilled && window.goals[idx].isFilled {
-                        ringsClosed.append(stat)
-                        state.totalRingsClosed += 1
-                        let ringBonus = config.windowSchedule.ringCompletionBonusXP
-                        bonusXP += ringBonus
-                        xpGainedByStat[stat, default: 0] += ringBonus
-                    }
+        var rawDelta: Double
+        if stat == .strength && !workout.loggedSets.isEmpty {
+            // Credit each distinct non-locked exercise in loggedSets
+            var setDelta = 0.0
+            let perEx = window.windowCap / Double(config.windowSchedule.distinctStrengthExercisesPerWindow)
+            for set in workout.loggedSets {
+                if !window.lockedExercises.contains(set.exercise) {
+                    window.lockedExercises.insert(set.exercise)
+                    setDelta += perEx * overloadMult
+                    state.totalSetsLogged += set.sets
                 }
             }
+            rawDelta = setDelta
+        } else {
+            let targetMinutes = profile.baseMinutesForFullSlice * levelScale
+            let baseFraction = min(1.0, (workout.durationMinutes * intensity) / max(1.0, targetMinutes))
+            rawDelta = baseFraction * window.windowCap * overloadMult
+        }
 
-            if !window.loggedWorkoutIDs.contains(workout.id) {
-                window.loggedWorkoutIDs.append(workout.id)
+        // Enforce per-activity window cap (e.g., Heavy Bag / Boxing caps at 50% of Cardio window)
+        var hitCap = false
+        if let maxShare = profile.maxWindowShare {
+            let alreadyEarned = window.activityProgress[workout.activity] ?? 0
+            let maxAllowedForActivity = window.windowCap * maxShare
+            let allowedRemaining = max(0, maxAllowedForActivity - alreadyEarned)
+            if rawDelta + 1e-4 >= allowedRemaining && allowedRemaining < window.remainingToLockIn {
+                hitCap = true
+                window.cappedActivities.insert(workout.activity)
             }
-            if window.hasAnyProgress && window.state == .open {
-                window.state = .inProgress
-            }
-            state.currentWindow = window
+            rawDelta = min(rawDelta, allowedRemaining)
+        }
 
-            // Complete window automatically when all circles are filled
-            if config.windowSchedule.autoCompleteWhenAllRingsFilled && window.allGoalsFilled {
-                _ = WindowScheduler.markWindowCompleted(state: &state, at: timestamp, config: config)
-                windowCompleted = true
-                bonusXP += config.windowSchedule.windowCompletionBonusXP
+        let appliedDelta = min(window.remainingToLockIn, max(0, rawDelta))
+        window.sessionProgress += appliedDelta
+        window.activityProgress[workout.activity, default: 0] += appliedDelta
+        if !window.loggedWorkoutIDs.contains(workout.id) {
+            window.loggedWorkoutIDs.append(workout.id)
+        }
+        if window.sessionProgress > 0 && window.state == .open {
+            window.state = .inProgress
+        }
+        state.windows[stat] = window
+
+        // Update stat rolling baseline & XP
+        statProg.rollingBaselineScore = ProgressiveOverloadEngine.updatedBaseline(
+            current: statProg.rollingBaselineScore,
+            observed: sessionEffort,
+            alpha: config.progressiveOverload.baselineSmoothingAlpha
+        )
+        statProg.overloadFactor = overloadMult
+        statProg.lastTrainedAt = timestamp
+
+        let streakMult = config.streak.xpMultiplier(forWindowStreak: state.streak.currentWindowStreak)
+        let extraMult = workout.isBackfilled ? config.backfillXPMultiplier : 1.0
+        let baseXP = (workout.durationMinutes * profile.baseXPPerMinute * config.windowSchedule.activeWindowXPMultiplier * streakMult * intensity * extraMult).rounded()
+        statProg.totalXP += baseXP
+        state.stats[stat] = statProg
+
+        var totalXP = baseXP
+        var windowLockedIn = false
+        var statLevelUp: ClosedRange<Int>?
+
+        if window.hasCrossedTargetTick {
+            if let locked = WindowScheduler.lockInWindow(for: stat, state: &state, at: timestamp, config: config) {
+                windowLockedIn = true
+                statLevelUp = locked.leveledUp
+                totalXP += config.windowSchedule.windowLockInBonusXP
             }
         }
 
-        // Apply stat XP and capture any stat level-ups
-        var statLevelUps: [Stat: ClosedRange<Int>] = [:]
-        for stat in Stat.allCases {
-            let gain = xpGainedByStat[stat] ?? 0
-            guard var prog = state.stats[stat] else { continue }
-            let oldLevel = prog.level
-            if gain > 0 {
-                prog.totalXP += gain
-                let eval = LevelCurve.evaluate(xp: prog.totalXP, curve: config.statLevelCurve)
-                prog.level = eval.level
-                prog.xpIntoLevel = eval.xpIntoLevel
-                prog.xpForNextLevel = eval.xpForNextLevel
-                prog.lastTrainedAt = timestamp
-                if eval.level > oldLevel {
-                    statLevelUps[stat] = (oldLevel + 1)...eval.level
-                }
-            }
-            state.stats[stat] = prog
-        }
-
-        // Update overall player XP, level, and rank
-        let baseTotal = yield.xpByStat.values.reduce(0, +)
-        let totalBeforeAchievements = baseTotal + bonusXP
-        applyPlayerXP(totalBeforeAchievements, to: &state)
-
-        // Update activity counts, daily streak, and deduplication
+        applyPlayerXP(totalXP, to: &state)
         state.totalWorkoutsCompleted += 1
         state.totalDurationSeconds += workout.durationSeconds
         state.activityCounts[workout.activity, default: 0] += 1
@@ -251,39 +402,33 @@ public struct OverloadEngine: Sendable {
             state.processedHealthKitUUIDs.insert(hkID)
         }
 
-        // Evaluate newly unlocked achievements and add their bonus XP
-        let newAchievements = evaluateAndRewardAchievements(state: &state, at: timestamp)
-        let achievementBonus = newAchievements.map(\.bonusXP).reduce(0, +)
-        bonusXP += achievementBonus
+        let unlocked = evaluateAndRewardAchievements(state: &state, at: timestamp)
+        let finalXP = totalXP + unlocked.map(\.bonusXP).reduce(0, +)
 
         return WorkoutRewardSummary(
             workout: workout,
-            xpGainedByStat: xpGainedByStat,
-            ringPointsGainedByStat: isInsideActiveWindow ? yield.ringPointsByStat : [:],
-            baseXP: baseTotal,
-            bonusXP: bonusXP,
-            totalXPGained: baseTotal + bonusXP,
-            windowMultiplierApplied: yield.windowMultiplier,
-            streakMultiplierApplied: yield.streakMultiplier,
-            intensityMultiplierApplied: yield.intensityMultiplier,
-            wasInsideActiveWindow: isInsideActiveWindow,
-            ringsClosedThisWorkout: ringsClosed,
-            windowCompleted: windowCompleted,
-            statLevelUps: statLevelUps,
+            primaryStat: stat,
+            ringProgressDelta: appliedDelta,
+            totalXPGained: finalXP,
+            overloadMultiplier: overloadMult,
+            wasInsideActiveWindow: true,
+            windowLockedIn: windowLockedIn,
+            needsFinishToLockIn: !windowLockedIn && appliedDelta > 0,
+            hitActivityWindowCap: hitCap,
+            statLevelUp: statLevelUp,
             previousPlayerLevel: prevPlayerLevel,
             newPlayerLevel: state.playerLevel,
             previousRank: prevRank,
             newRank: state.playerRank,
-            newlyUnlockedAchievements: newAchievements,
-            updatedWindow: state.currentWindow
+            newlyUnlockedAchievements: unlocked,
+            updatedWindow: state.windows[stat]
         )
     }
 
     // MARK: - Historical HealthKit Backfill
 
-    /// Imports past HealthKit workouts chronologically to backfill XP, stat levels, and achievements.
-    /// Does not expire or reset the current active window, but if a historical workout falls inside
-    /// the current window's `[openedAt, expiresAt]`, it contributes to those rings as well.
+    /// Chronologically imports historical Apple Health workouts to backfill stat progress,
+    /// player level, and achievements without corrupting active windows.
     public func backfillWorkouts(
         _ workouts: [WorkoutRecord],
         into state: inout PlayerState,
@@ -303,101 +448,95 @@ public struct OverloadEngine: Sendable {
                 continue
             }
 
-            let backfilledRecord = WorkoutRecord(
-                id: raw.id,
-                healthKitUUID: raw.healthKitUUID,
-                activity: raw.activity,
-                startedAt: raw.startedAt,
-                endedAt: raw.endedAt,
-                activeCalories: raw.activeCalories,
-                distanceMeters: raw.distanceMeters,
-                averageHeartRate: raw.averageHeartRate,
-                isBackfilled: true
-            )
+            let profile = config.profile(for: raw.activity)
+            let stat = profile.primaryStat
+            var statProg = state.progress(for: stat)
+            let intensity = config.intensityMultiplier(averageHeartRate: raw.averageHeartRate)
 
-            let insideCurrentWindow: Bool
-            if let current = state.currentWindow, current.state.isActiveForTraining {
-                insideCurrentWindow = backfilledRecord.endedAt >= current.openedAt
-                    && backfilledRecord.endedAt <= current.expiresAt
+            let delta: Double
+            if stat == .focus {
+                var focusGain = raw.durationMinutes * profile.focusProgressPerMinute
+                if let cap = profile.maxFocusProgressPerSession {
+                    focusGain = min(focusGain, cap)
+                }
+                delta = focusGain
             } else {
-                insideCurrentWindow = false
+                let levelScale = config.progressiveOverload.levelDifficultyMultiplier(forLevel: statProg.level)
+                let targetMin = profile.baseMinutesForFullSlice * levelScale
+                let frac = min(1.0, (raw.durationMinutes * intensity) / max(1.0, targetMin))
+                delta = frac * config.windowSchedule.windowProgressCap
             }
 
-            let yield = computeRawWorkoutYield(
-                workout: backfilledRecord,
-                isActiveWindow: insideCurrentWindow,
-                windowStreak: 0,
-                extraMultiplier: config.backfillXPMultiplier
-            )
-
-            var workoutXP = 0.0
-            for stat in Stat.allCases {
-                let gain = yield.xpByStat[stat] ?? 0
-                guard gain > 0, var prog = state.stats[stat] else { continue }
-                prog.totalXP += gain
-                let eval = LevelCurve.evaluate(xp: prog.totalXP, curve: config.statLevelCurve)
-                prog.level = eval.level
-                prog.xpIntoLevel = eval.xpIntoLevel
-                prog.xpForNextLevel = eval.xpForNextLevel
-                if let prevTrained = prog.lastTrainedAt {
-                    prog.lastTrainedAt = max(prevTrained, backfilledRecord.endedAt)
-                } else {
-                    prog.lastTrainedAt = backfilledRecord.endedAt
-                }
-                state.stats[stat] = prog
-                workoutXP += gain
+            let insideCurrentActiveWindow: Bool
+            if stat.hasWorkoutWindow,
+               let active = state.windows[stat],
+               active.state.isActiveForTraining,
+               raw.endedAt >= active.openedAt && raw.endedAt <= active.expiresAt
+            {
+                insideCurrentActiveWindow = true
+            } else {
+                insideCurrentActiveWindow = false
             }
 
-            if insideCurrentWindow, var window = state.currentWindow, window.state.isActiveForTraining {
-                for idx in window.goals.indices {
-                    let stat = window.goals[idx].stat
-                    let addPoints = yield.ringPointsByStat[stat] ?? 0
-                    if addPoints > 0 {
-                        let wasFilled = window.goals[idx].isFilled
-                        window.goals[idx].currentPoints += addPoints
-                        if !wasFilled && window.goals[idx].isFilled {
-                            state.totalRingsClosed += 1
-                            workoutXP += config.windowSchedule.ringCompletionBonusXP
-                        }
-                    }
-                }
-                if window.hasAnyProgress && window.state == .open {
-                    window.state = .inProgress
-                }
-                window.loggedWorkoutIDs.append(backfilledRecord.id)
-                state.currentWindow = window
+            let workoutXP = (raw.durationMinutes * profile.baseXPPerMinute * intensity * config.backfillXPMultiplier).rounded()
 
-                if config.windowSchedule.autoCompleteWhenAllRingsFilled && window.allGoalsFilled {
-                    _ = WindowScheduler.markWindowCompleted(
-                        state: &state,
-                        at: backfilledRecord.endedAt,
-                        config: config
-                    )
-                    workoutXP += config.windowSchedule.windowCompletionBonusXP
-                }
+            if insideCurrentActiveWindow {
+                let summary = applyWorkout(raw, to: &state, at: raw.endedAt)
+                totalXP += summary.totalXPGained
+                allUnlocked.append(contentsOf: summary.newlyUnlockedAchievements)
+                imported += 1
+                continue
+            }
+
+            // Historical workout outside current window: bank permanent progress & XP cleanly
+            _ = LevelCurve.advanceStatProgress(&statProg, by: delta)
+            statProg.totalXP += workoutXP
+            if let prevTrained = statProg.lastTrainedAt {
+                statProg.lastTrainedAt = max(prevTrained, raw.endedAt)
+            } else {
+                statProg.lastTrainedAt = raw.endedAt
+            }
+            state.stats[stat] = statProg
+
+            // Keep open window's lockedStartProgress aligned if no session has started yet
+            if stat.hasWorkoutWindow,
+               let current = state.windows[stat],
+               current.state == .open,
+               current.sessionProgress < 1e-4
+            {
+                state.windows[stat] = WindowScheduler.openNewWindow(
+                    for: stat,
+                    index: current.index,
+                    at: current.openedAt,
+                    statProgress: statProg,
+                    config: config
+                )
             }
 
             applyPlayerXP(workoutXP, to: &state)
             state.totalWorkoutsCompleted += 1
-            state.totalDurationSeconds += backfilledRecord.durationSeconds
-            state.activityCounts[backfilledRecord.activity, default: 0] += 1
-            state.lastWorkoutAt = max(state.lastWorkoutAt ?? backfilledRecord.endedAt, backfilledRecord.endedAt)
-
-            if let hkID = backfilledRecord.healthKitUUID {
+            state.totalDurationSeconds += raw.durationSeconds
+            state.activityCounts[raw.activity, default: 0] += 1
+            state.lastWorkoutAt = max(state.lastWorkoutAt ?? raw.endedAt, raw.endedAt)
+            if let hkID = raw.healthKitUUID {
                 state.processedHealthKitUUIDs.insert(hkID)
             }
 
-            let unlocked = evaluateAndRewardAchievements(state: &state, at: backfilledRecord.endedAt)
-            let achBonus = unlocked.map(\.bonusXP).reduce(0, +)
+            let unlocked = evaluateAndRewardAchievements(state: &state, at: raw.endedAt)
             allUnlocked.append(contentsOf: unlocked)
-
-            totalXP += workoutXP + achBonus
+            totalXP += workoutXP + unlocked.map(\.bonusXP).reduce(0, +)
             imported += 1
         }
 
-        // Ensure current window & decay are synced to `now`
-        if state.currentWindow == nil {
-            _ = WindowScheduler.advanceState(state: &state, at: now, config: config)
+        // Ensure windows exist for Strength and Cardio
+        for stat in Stat.windowedStats where state.windows[stat] == nil {
+            state.windows[stat] = WindowScheduler.openNewWindow(
+                for: stat,
+                index: 1,
+                at: now,
+                statProgress: state.progress(for: stat),
+                config: config
+            )
         }
 
         return BackfillSummary(
@@ -412,59 +551,80 @@ public struct OverloadEngine: Sendable {
 
     // MARK: - Internal Helpers
 
-    private struct RawWorkoutYield {
-        let xpByStat: [Stat: Double]
-        let ringPointsByStat: [Stat: Double]
-        let windowMultiplier: Double
-        let streakMultiplier: Double
-        let intensityMultiplier: Double
-    }
-
-    private func computeRawWorkoutYield(
-        workout: WorkoutRecord,
-        isActiveWindow: Bool,
-        windowStreak: Int,
-        extraMultiplier: Double
-    ) -> RawWorkoutYield {
-        let profile = config.profile(for: workout.activity)
-        let weights = profile.normalizedWeights
-
-        let durationMinutes = workout.durationMinutes
-        let baseRawXP = durationMinutes * profile.baseXPPerMinute
-            + workout.activeCalories * profile.xpPerKilocalorie
-            + workout.distanceKilometers * profile.xpPerKilometer
-
-        let baseRingPoints = durationMinutes * profile.baseRingPointsPerMinute
-            + workout.activeCalories * 0.08
-
-        let windowMult = isActiveWindow
-            ? config.windowSchedule.activeWindowXPMultiplier
-            : config.windowSchedule.offWindowXPMultiplier
-        let streakMult = isActiveWindow
-            ? config.streak.xpMultiplier(forWindowStreak: windowStreak)
-            : 1.0
-        let intensityMult = config.intensityMultiplier(averageHeartRate: workout.averageHeartRate)
-
-        let totalXP = max(0, baseRawXP * windowMult * streakMult * intensityMult * extraMultiplier)
-        let totalRingPoints = max(0, baseRingPoints * intensityMult)
-
-        var xpByStat: [Stat: Double] = [:]
-        var ringPointsByStat: [Stat: Double] = [:]
-
-        for stat in Stat.allCases {
-            let weight = weights[stat] ?? 0
-            if weight > 0 {
-                xpByStat[stat] = (totalXP * weight).rounded()
-                ringPointsByStat[stat] = ((totalRingPoints * weight) * 10).rounded() / 10
-            }
+    private func applyFocusWorkout(
+        _ workout: WorkoutRecord,
+        profile: ActivityProfile,
+        to state: inout PlayerState,
+        at timestamp: Date,
+        prevPlayerLevel: Int,
+        prevRank: PlayerRank
+    ) -> WorkoutRewardSummary {
+        var focusProg = state.progress(for: .focus)
+        var delta = workout.durationMinutes * profile.focusProgressPerMinute
+        if let cap = profile.maxFocusProgressPerSession {
+            delta = min(delta, cap)
         }
 
-        return RawWorkoutYield(
-            xpByStat: xpByStat,
-            ringPointsByStat: ringPointsByStat,
-            windowMultiplier: windowMult,
-            streakMultiplier: streakMult,
-            intensityMultiplier: intensityMult
+        let leveledUp = LevelCurve.advanceStatProgress(&focusProg, by: delta)
+        let extraMult = workout.isBackfilled ? config.backfillXPMultiplier : 1.0
+        let baseXP = (workout.durationMinutes * profile.baseXPPerMinute * extraMult).rounded()
+        focusProg.totalXP += baseXP
+        focusProg.lastTrainedAt = timestamp
+        state.stats[.focus] = focusProg
+
+        applyPlayerXP(baseXP, to: &state)
+        state.totalWorkoutsCompleted += 1
+        state.totalDurationSeconds += workout.durationSeconds
+        state.activityCounts[workout.activity, default: 0] += 1
+        state.lastWorkoutAt = max(state.lastWorkoutAt ?? timestamp, timestamp)
+        updateDailyStreak(state: &state, workoutDate: timestamp)
+
+        if let hkID = workout.healthKitUUID {
+            state.processedHealthKitUUIDs.insert(hkID)
+        }
+
+        let unlocked = evaluateAndRewardAchievements(state: &state, at: timestamp)
+        let finalXP = baseXP + unlocked.map(\.bonusXP).reduce(0, +)
+
+        return WorkoutRewardSummary(
+            workout: workout,
+            primaryStat: .focus,
+            ringProgressDelta: delta,
+            totalXPGained: finalXP,
+            overloadMultiplier: 1.0,
+            wasInsideActiveWindow: false,
+            windowLockedIn: false,
+            needsFinishToLockIn: false,
+            hitActivityWindowCap: false,
+            statLevelUp: leveledUp,
+            previousPlayerLevel: prevPlayerLevel,
+            newPlayerLevel: state.playerLevel,
+            previousRank: prevRank,
+            newRank: state.playerRank,
+            newlyUnlockedAchievements: unlocked,
+            updatedWindow: nil
+        )
+    }
+
+    private func emptySummary(for workout: WorkoutRecord, state: PlayerState) -> WorkoutRewardSummary {
+        let stat = config.profile(for: workout.activity).primaryStat
+        return WorkoutRewardSummary(
+            workout: workout,
+            primaryStat: stat,
+            ringProgressDelta: 0,
+            totalXPGained: 0,
+            overloadMultiplier: 1.0,
+            wasInsideActiveWindow: false,
+            windowLockedIn: false,
+            needsFinishToLockIn: false,
+            hitActivityWindowCap: false,
+            statLevelUp: nil,
+            previousPlayerLevel: state.playerLevel,
+            newPlayerLevel: state.playerLevel,
+            previousRank: state.playerRank,
+            newRank: state.playerRank,
+            newlyUnlockedAchievements: [],
+            updatedWindow: state.window(for: stat)
         )
     }
 

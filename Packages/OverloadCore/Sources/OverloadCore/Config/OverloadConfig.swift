@@ -1,7 +1,6 @@
 import Foundation
 
-/// Formula parameters for XP-to-level progression.
-/// Level `L` requires `baseXP * pow(Double(L), exponent) + linearXP * Double(L - 1)` XP to reach `L + 1`.
+/// Formula parameters for overall Player Level XP progression.
 public struct LevelCurveConfig: Codable, Sendable, Equatable, Hashable {
     public let baseXP: Double
     public let exponent: Double
@@ -21,134 +20,113 @@ public struct LevelCurveConfig: Codable, Sendable, Equatable, Hashable {
     }
 }
 
-/// Template defining one ring (circle) spawned inside every workout window.
-public struct WindowGoalTemplate: Codable, Sendable, Equatable, Hashable {
-    public let id: String
-    public let stat: Stat
-    public let title: String
-    /// Baseline effort points required at stat level 1 and overload factor 1.0.
-    public let baseTargetPoints: Double
-
-    public init(
-        id: String? = nil,
-        stat: Stat,
-        title: String? = nil,
-        baseTargetPoints: Double
-    ) {
-        self.id = id ?? stat.rawValue
-        self.stat = stat
-        self.title = title ?? stat.displayName
-        self.baseTargetPoints = max(5, baseTargetPoints)
-    }
-}
-
-/// Cadence and bonus configuration for workout windows and cooldowns.
+/// Cadence, slice cap, cooldown, and recovery shortcut parameters for independent stat windows.
 public struct WindowScheduleConfig: Codable, Sendable, Equatable, Hashable {
-    /// How long a workout window remains open to fill its circles (seconds).
+    /// Maximum fraction of a level earnable per workout window (default 1/3 ≈ 0.3334 -> 3 windows = +1 level).
+    public let windowProgressCap: Double
+    /// How long an open workout window remains open before expiring (default 48h real time).
     public let windowDurationSeconds: TimeInterval
-    /// Cooldown wait after completing a window before the next window opens (seconds).
+    /// Remaining time threshold that triggers the "Window closing soon..." warning (default 8h).
+    public let closingWarningSeconds: TimeInterval
+    /// Standard cooldown after crossing the white tick (default 24h / ~1 day real time, configurable).
     public let cooldownAfterCompletionSeconds: TimeInterval
-    /// Cooldown wait after missing a window before the next window opens (seconds).
-    public let cooldownAfterMissSeconds: TimeInterval
-    /// XP multiplier applied to workouts logged during an open/in-progress window.
+    /// Cooldown reduction fraction when logging optional protein/recovery shortcut (e.g., 0.50 = 50% shorter).
+    public let proteinRecoveryReductionFraction: Double
+    /// Safety floor so recovery shortcuts never reduce cooldown below a healthy rest minimum (default 12h).
+    public let minimumCooldownFloorSeconds: TimeInterval
+    /// XP bonus multiplier applied to workouts logged inside an open/in-progress window.
     public let activeWindowXPMultiplier: Double
-    /// XP multiplier applied to workouts logged during cooldown / off-window.
-    public let offWindowXPMultiplier: Double
-    /// Bonus XP awarded each time an individual circle (ring) is closed.
-    public let ringCompletionBonusXP: Double
-    /// Bonus XP awarded when all circles in a window are completed.
-    public let windowCompletionBonusXP: Double
-    /// If true, filling all circles automatically marks the window completed.
-    public let autoCompleteWhenAllRingsFilled: Bool
-    /// The set of circles/rings generated for each workout window.
-    public let goalTemplates: [WindowGoalTemplate]
+    /// Bonus overall Player XP awarded when locking in a window by crossing the white tick.
+    public let windowLockInBonusXP: Double
+    /// Number of distinct strength exercises (~3) needed at standard overload to fill a 33.3% Strength slice.
+    public let distinctStrengthExercisesPerWindow: Int
 
     public init(
-        windowDurationSeconds: TimeInterval = 4 * 3600,
-        cooldownAfterCompletionSeconds: TimeInterval = 8 * 3600,
-        cooldownAfterMissSeconds: TimeInterval = 4 * 3600,
+        windowProgressCap: Double = 1.0 / 3.0,
+        windowDurationSeconds: TimeInterval = 48 * 3600,
+        closingWarningSeconds: TimeInterval = 8 * 3600,
+        cooldownAfterCompletionSeconds: TimeInterval = 24 * 3600,
+        proteinRecoveryReductionFraction: Double = 0.50,
+        minimumCooldownFloorSeconds: TimeInterval = 12 * 3600,
         activeWindowXPMultiplier: Double = 1.5,
-        offWindowXPMultiplier: Double = 0.6,
-        ringCompletionBonusXP: Double = 40,
-        windowCompletionBonusXP: Double = 150,
-        autoCompleteWhenAllRingsFilled: Bool = true,
-        goalTemplates: [WindowGoalTemplate] = WindowScheduleConfig.defaultGoalTemplates
+        windowLockInBonusXP: Double = 150,
+        distinctStrengthExercisesPerWindow: Int = 3
     ) {
+        self.windowProgressCap = min(max(windowProgressCap, 0.10), 1.0)
         self.windowDurationSeconds = max(60, windowDurationSeconds)
+        self.closingWarningSeconds = min(max(0, closingWarningSeconds), self.windowDurationSeconds)
         self.cooldownAfterCompletionSeconds = max(60, cooldownAfterCompletionSeconds)
-        self.cooldownAfterMissSeconds = max(60, cooldownAfterMissSeconds)
+        self.proteinRecoveryReductionFraction = min(max(proteinRecoveryReductionFraction, 0), 0.75)
+        self.minimumCooldownFloorSeconds = min(max(0, minimumCooldownFloorSeconds), self.cooldownAfterCompletionSeconds)
         self.activeWindowXPMultiplier = max(1.0, activeWindowXPMultiplier)
-        self.offWindowXPMultiplier = max(0.0, offWindowXPMultiplier)
-        self.ringCompletionBonusXP = max(0, ringCompletionBonusXP)
-        self.windowCompletionBonusXP = max(0, windowCompletionBonusXP)
-        self.autoCompleteWhenAllRingsFilled = autoCompleteWhenAllRingsFilled
-        self.goalTemplates = goalTemplates.isEmpty ? Self.defaultGoalTemplates : goalTemplates
+        self.windowLockInBonusXP = max(0, windowLockInBonusXP)
+        self.distinctStrengthExercisesPerWindow = max(1, distinctStrengthExercisesPerWindow)
     }
-
-    public static let defaultGoalTemplates: [WindowGoalTemplate] = [
-        WindowGoalTemplate(stat: .cardio, baseTargetPoints: 100),
-        WindowGoalTemplate(stat: .endurance, baseTargetPoints: 100),
-        WindowGoalTemplate(stat: .strength, baseTargetPoints: 100),
-    ]
 }
 
-/// Progressive overload scaling configuration — targets ramp up as you improve.
+/// Progressive overload and diminishing-returns scaling configuration.
 public struct ProgressiveOverloadConfig: Codable, Sendable, Equatable, Hashable {
-    /// Additional overload factor gained each time a stat's ring is filled in a completed window.
-    public let stepUpPerFilledWindow: Double
-    /// Additional target multiplier added per stat level above 1 (e.g. 0.03 = +3% per level).
-    public let levelScalingPerLevel: Double
-    /// Gentle step-down to overload factor when a window is missed.
-    public let stepDownOnMissedWindow: Double
-    /// Minimum overload factor floor (so targets can gently ease back during a slump).
-    public let minMultiplier: Double
-    /// Maximum overload factor ceiling to keep targets achievable.
-    public let maxMultiplier: Double
+    /// Additional target effort required per stat level above 1 (e.g. 0.22 = +22% per level).
+    public let targetScalingPerLevel: Double
+    /// Ratio threshold above rolling baseline that qualifies as progressive overload PR (default 1.05).
+    public let prThresholdRatio: Double
+    /// Ratio threshold below rolling baseline where diminishing returns kick in (default 0.85).
+    public let underloadThresholdRatio: Double
+    /// Minimum multiplier applied to severely under-leveled workouts (default 0.35).
+    public let minOverloadMultiplier: Double
+    /// Maximum multiplier rewarding progressive overload PRs (closes the ring faster, default 1.25).
+    public let maxOverloadMultiplier: Double
+    /// EMA smoothing factor for updating rolling performance baseline (default 0.30).
+    public let baselineSmoothingAlpha: Double
 
     public init(
-        stepUpPerFilledWindow: Double = 0.05,
-        levelScalingPerLevel: Double = 0.03,
-        stepDownOnMissedWindow: Double = 0.04,
-        minMultiplier: Double = 0.75,
-        maxMultiplier: Double = 2.50
+        targetScalingPerLevel: Double = 0.22,
+        prThresholdRatio: Double = 1.05,
+        underloadThresholdRatio: Double = 0.85,
+        minOverloadMultiplier: Double = 0.35,
+        maxOverloadMultiplier: Double = 1.25,
+        baselineSmoothingAlpha: Double = 0.30
     ) {
-        self.stepUpPerFilledWindow = max(0, stepUpPerFilledWindow)
-        self.levelScalingPerLevel = max(0, levelScalingPerLevel)
-        self.stepDownOnMissedWindow = max(0, stepDownOnMissedWindow)
-        self.minMultiplier = max(0.5, minMultiplier)
-        self.maxMultiplier = max(self.minMultiplier, maxMultiplier)
+        self.targetScalingPerLevel = max(0, targetScalingPerLevel)
+        self.prThresholdRatio = max(1.0, prThresholdRatio)
+        self.underloadThresholdRatio = min(max(0.2, underloadThresholdRatio), 1.0)
+        self.minOverloadMultiplier = min(max(0.1, minOverloadMultiplier), 1.0)
+        self.maxOverloadMultiplier = max(1.0, maxOverloadMultiplier)
+        self.baselineSmoothingAlpha = min(max(0.05, baselineSmoothingAlpha), 1.0)
+    }
+
+    public func levelDifficultyMultiplier(forLevel level: Int) -> Double {
+        1.0 + Double(max(0, level - 1)) * targetScalingPerLevel
     }
 }
 
-/// Gentle inactivity decay configuration.
+/// Missed-window decay configuration (supports dropping a stat level).
 public struct DecayConfig: Codable, Sendable, Equatable, Hashable {
-    /// Hours of inactivity after the last workout on a stat before gentle decay begins.
-    public let gracePeriodHours: Double
-    /// Fraction of current level's XP requirement decayed per 24 hours past grace period (e.g. 0.04 = 4%/day).
-    public let dailyXPLossFractionOfLevel: Double
-    /// Reduction in overloadFactor per 24 hours past grace period (so targets ease back gently).
-    public let dailyOverloadStepDown: Double
-    /// If false, XP decay floors at the start of the stat's current level (never demotes earned levels).
+    /// Consecutive missed windows required before deducting a decay step (1 = immediate on first miss; 2 = 1 grace window).
+    public let missedWindowsBeforeDecay: Int
+    /// Fraction of a level lost per decay step (default 1/3 ≈ 0.3334, matching one window slice).
+    public let progressLostPerDecayStep: Double
+    /// Whether decay can drop the stat below its current level threshold ("You lost a level").
     public let canDemoteStatLevel: Bool
+    /// Gentle step-down to rolling baseline on decay so returning feels achievable.
+    public let baselineEaseFractionOnDecay: Double
 
     public init(
-        gracePeriodHours: Double = 48,
-        dailyXPLossFractionOfLevel: Double = 0.04,
-        dailyOverloadStepDown: Double = 0.03,
-        canDemoteStatLevel: Bool = false
+        missedWindowsBeforeDecay: Int = 1,
+        progressLostPerDecayStep: Double = 1.0 / 3.0,
+        canDemoteStatLevel: Bool = true,
+        baselineEaseFractionOnDecay: Double = 0.08
     ) {
-        self.gracePeriodHours = max(0, gracePeriodHours)
-        self.dailyXPLossFractionOfLevel = min(max(0, dailyXPLossFractionOfLevel), 0.5)
-        self.dailyOverloadStepDown = max(0, dailyOverloadStepDown)
+        self.missedWindowsBeforeDecay = max(1, missedWindowsBeforeDecay)
+        self.progressLostPerDecayStep = min(max(0.05, progressLostPerDecayStep), 1.0)
         self.canDemoteStatLevel = canDemoteStatLevel
+        self.baselineEaseFractionOnDecay = min(max(0, baselineEaseFractionOnDecay), 0.5)
     }
 }
 
-/// Streak bonus configuration.
+/// Streak bonus configuration for overall Player XP.
 public struct StreakConfig: Codable, Sendable, Equatable, Hashable {
-    /// Extra XP multiplier added per consecutive completed window (e.g. 0.05 = +5% per streak).
     public let xpBonusPerWindowStreak: Double
-    /// Maximum streak XP bonus (e.g. 0.50 = +50% cap).
     public let maxStreakXPBonus: Double
 
     public init(
@@ -168,14 +146,13 @@ public struct StreakConfig: Codable, Sendable, Equatable, Hashable {
 /// Criteria for data-driven achievement unlocks.
 public enum AchievementCriteria: Codable, Sendable, Equatable, Hashable {
     case workoutsCompleted(count: Int)
-    case ringsClosed(count: Int)
     case windowsCompleted(count: Int)
     case windowStreak(count: Int)
     case statLevel(stat: Stat, level: Int)
     case playerLevel(level: Int)
     case activityCount(activity: ActivityType, count: Int)
-    case overloadFactorReached(factor: Double)
-    case allActivitiesSampled
+    case strengthSetsLogged(count: Int)
+    case allCoreStatsTrained
 }
 
 /// Data-driven achievement and unlock definition.
@@ -208,10 +185,10 @@ public struct AchievementDefinition: Codable, Sendable, Equatable, Hashable, Ide
 }
 
 /// Root data-driven configuration for the entire Overload engine.
-/// Retune values here (or decode from JSON) once docs/DESIGN-SPEC.md lands.
 public struct OverloadConfig: Codable, Sendable, Equatable {
     public let schemaVersion: Int
-    public let statLevelCurve: LevelCurveConfig
+    public let defaultMaxStatLevel: Int
+    public let peakMaxStatLevel: Int
     public let playerLevelCurve: LevelCurveConfig
     public let ranks: [PlayerRank]
     public let activityProfiles: [ActivityType: ActivityProfile]
@@ -220,18 +197,15 @@ public struct OverloadConfig: Codable, Sendable, Equatable {
     public let decay: DecayConfig
     public let streak: StreakConfig
     public let achievements: [AchievementDefinition]
-    /// Heart rate baseline for intensity bonus scaling (BPM).
     public let heartRateIntensityFloor: Double
-    /// Heart rate ceiling for maximum intensity bonus scaling (BPM).
     public let heartRateIntensityCeiling: Double
-    /// Maximum heart-rate intensity multiplier bonus (e.g., 0.35 = up to +35% XP/ring fill).
     public let maxHeartRateIntensityBonus: Double
-    /// Multiplier applied to historical workouts imported from HealthKit backfill.
     public let backfillXPMultiplier: Double
 
     public init(
-        schemaVersion: Int = 1,
-        statLevelCurve: LevelCurveConfig,
+        schemaVersion: Int = 2,
+        defaultMaxStatLevel: Int = 4,
+        peakMaxStatLevel: Int = 5,
         playerLevelCurve: LevelCurveConfig,
         ranks: [PlayerRank],
         activityProfiles: [ActivityType: ActivityProfile],
@@ -246,7 +220,8 @@ public struct OverloadConfig: Codable, Sendable, Equatable {
         backfillXPMultiplier: Double = 1.0
     ) {
         self.schemaVersion = schemaVersion
-        self.statLevelCurve = statLevelCurve
+        self.defaultMaxStatLevel = max(1, defaultMaxStatLevel)
+        self.peakMaxStatLevel = max(self.defaultMaxStatLevel, peakMaxStatLevel)
         self.playerLevelCurve = playerLevelCurve
         self.ranks = ranks.sorted { $0.minimumLevel < $1.minimumLevel }
         self.activityProfiles = activityProfiles
@@ -267,11 +242,9 @@ public struct OverloadConfig: Codable, Sendable, Equatable {
         }
         return Self.defaultActivityProfiles[activity] ?? ActivityProfile(
             activity: activity,
-            statWeights: [.cardio: 0.34, .endurance: 0.33, .strength: 0.33],
-            baseXPPerMinute: 10,
-            baseRingPointsPerMinute: 4,
-            xpPerKilocalorie: 0.2,
-            xpPerKilometer: 0
+            primaryStat: activity.primaryStat,
+            baseMinutesForFullSlice: 25,
+            baseXPPerMinute: 10
         )
     }
 
@@ -301,12 +274,13 @@ public struct OverloadConfig: Codable, Sendable, Equatable {
         return try encoder.encode(self)
     }
 
-    // MARK: - Default V1 Tuning Preset
+    // MARK: - Default Tuning Preset (Aligned with docs/DESIGN-SPEC.md)
 
     public static let `default` = OverloadConfig(
-        schemaVersion: 1,
-        statLevelCurve: LevelCurveConfig(baseXP: 120, exponent: 1.35, linearXP: 35, maxLevel: 100),
-        playerLevelCurve: LevelCurveConfig(baseXP: 250, exponent: 1.40, linearXP: 75, maxLevel: 100),
+        schemaVersion: 2,
+        defaultMaxStatLevel: 4,
+        peakMaxStatLevel: 5,
+        playerLevelCurve: LevelCurveConfig(baseXP: 250, exponent: 1.38, linearXP: 60, maxLevel: 100),
         ranks: defaultRanks,
         activityProfiles: defaultActivityProfiles,
         windowSchedule: WindowScheduleConfig(),
@@ -318,97 +292,116 @@ public struct OverloadConfig: Codable, Sendable, Equatable {
 
     public static let defaultRanks: [PlayerRank] = [
         PlayerRank(title: "Rookie", minimumLevel: 1, badgeSymbol: "shield.fill"),
-        PlayerRank(title: "Contender", minimumLevel: 5, badgeSymbol: "flame.fill"),
-        PlayerRank(title: "Hustler", minimumLevel: 10, badgeSymbol: "bolt.shield.fill"),
-        PlayerRank(title: "Grinder", minimumLevel: 18, badgeSymbol: "figure.strengthtraining.functional"),
-        PlayerRank(title: "Heavyweight", minimumLevel: 28, badgeSymbol: "trophy.fill"),
-        PlayerRank(title: "Apex", minimumLevel: 42, badgeSymbol: "crown.fill"),
-        PlayerRank(title: "Overlord", minimumLevel: 60, badgeSymbol: "star.circle.fill"),
+        PlayerRank(title: "Contender", minimumLevel: 4, badgeSymbol: "flame.fill"),
+        PlayerRank(title: "Conditioned", minimumLevel: 8, badgeSymbol: "bolt.shield.fill"),
+        PlayerRank(title: "Relentless", minimumLevel: 14, badgeSymbol: "figure.strengthtraining.functional"),
+        PlayerRank(title: "Heavyweight", minimumLevel: 22, badgeSymbol: "trophy.fill"),
+        PlayerRank(title: "Apex", minimumLevel: 32, badgeSymbol: "crown.fill"),
+        PlayerRank(title: "Overlord", minimumLevel: 45, badgeSymbol: "star.circle.fill"),
     ]
 
     public static let defaultActivityProfiles: [ActivityType: ActivityProfile] = [
+        // Cardio (Stamina & Endurance)
         .running: ActivityProfile(
             activity: .running,
-            statWeights: [.cardio: 0.60, .endurance: 0.35, .strength: 0.05],
-            baseXPPerMinute: 12,
-            baseRingPointsPerMinute: 6.5,
-            xpPerKilocalorie: 0.25,
-            xpPerKilometer: 18
+            primaryStat: .cardio,
+            baseMinutesForFullSlice: 22,
+            baseXPPerMinute: 12
         ),
         .walking: ActivityProfile(
             activity: .walking,
-            statWeights: [.endurance: 0.60, .cardio: 0.35, .strength: 0.05],
-            baseXPPerMinute: 7,
-            baseRingPointsPerMinute: 4.5,
-            xpPerKilocalorie: 0.20,
-            xpPerKilometer: 12
+            primaryStat: .cardio,
+            baseMinutesForFullSlice: 40,
+            baseXPPerMinute: 7
         ),
         .cycling: ActivityProfile(
             activity: .cycling,
-            statWeights: [.cardio: 0.45, .endurance: 0.35, .strength: 0.20],
-            baseXPPerMinute: 11,
-            baseRingPointsPerMinute: 6.0,
-            xpPerKilocalorie: 0.22,
-            xpPerKilometer: 7
+            primaryStat: .cardio,
+            baseMinutesForFullSlice: 26,
+            baseXPPerMinute: 11
         ),
         .swimming: ActivityProfile(
             activity: .swimming,
-            statWeights: [.endurance: 0.45, .cardio: 0.35, .strength: 0.20],
-            baseXPPerMinute: 13,
-            baseRingPointsPerMinute: 7.0,
-            xpPerKilocalorie: 0.28,
-            xpPerKilometer: 45
+            primaryStat: .cardio,
+            baseMinutesForFullSlice: 20,
+            baseXPPerMinute: 13
         ),
         .boxing: ActivityProfile(
             activity: .boxing,
-            statWeights: [.cardio: 0.45, .strength: 0.35, .endurance: 0.20],
-            baseXPPerMinute: 14,
-            baseRingPointsPerMinute: 7.5,
-            xpPerKilocalorie: 0.30,
-            xpPerKilometer: 0
+            primaryStat: .cardio,
+            baseMinutesForFullSlice: 18,
+            maxWindowShare: 0.50, // Heavy bag caps halfway through a Cardio window
+            baseXPPerMinute: 14
         ),
+        .rowing: ActivityProfile(
+            activity: .rowing,
+            primaryStat: .cardio,
+            baseMinutesForFullSlice: 22,
+            baseXPPerMinute: 12
+        ),
+        // Strength (Health & Muscle)
         .strengthTraining: ActivityProfile(
             activity: .strengthTraining,
-            statWeights: [.strength: 0.70, .endurance: 0.20, .cardio: 0.10],
-            baseXPPerMinute: 11,
-            baseRingPointsPerMinute: 6.5,
-            xpPerKilocalorie: 0.25,
-            xpPerKilometer: 0
+            primaryStat: .strength,
+            baseMinutesForFullSlice: 24,
+            baseXPPerMinute: 11
+        ),
+        .functionalStrength: ActivityProfile(
+            activity: .functionalStrength,
+            primaryStat: .strength,
+            baseMinutesForFullSlice: 22,
+            baseXPPerMinute: 12
+        ),
+        // Focus (Permanent, No Window)
+        .meditation: ActivityProfile(
+            activity: .meditation,
+            primaryStat: .focus,
+            baseMinutesForFullSlice: 10,
+            baseXPPerMinute: 8,
+            focusProgressPerMinute: 0.012, // 10 min = +12% Focus
+            maxFocusProgressPerSession: 0.25
+        ),
+        .yoga: ActivityProfile(
+            activity: .yoga,
+            primaryStat: .focus,
+            baseMinutesForFullSlice: 25,
+            baseXPPerMinute: 7,
+            focusProgressPerMinute: 0.004,
+            maxFocusProgressPerSession: 0.15
+        ),
+        .skillSport: ActivityProfile(
+            activity: .skillSport,
+            primaryStat: .focus,
+            baseMinutesForFullSlice: 30,
+            baseXPPerMinute: 8,
+            focusProgressPerMinute: 0.0035,
+            maxFocusProgressPerSession: 0.15
         ),
     ]
 
     public static let defaultAchievements: [AchievementDefinition] = [
         AchievementDefinition(
-            id: "first_blood",
-            title: "First Rep",
-            subtitle: "Complete your first workout in Overload",
+            id: "first_session",
+            title: "First Session",
+            subtitle: "Log your first workout in Overload",
             symbolName: "bolt.fill",
             rewardTitle: "Initiated",
             bonusXP: 50,
             criteria: .workoutsCompleted(count: 1)
         ),
         AchievementDefinition(
-            id: "first_ring",
-            title: "Ring Closer",
-            subtitle: "Fill your first stat circle inside a workout window",
-            symbolName: "circle.inset.filled",
-            rewardTitle: "Closer",
-            bonusXP: 60,
-            criteria: .ringsClosed(count: 1)
-        ),
-        AchievementDefinition(
-            id: "full_sweep",
-            title: "Full Sweep",
-            subtitle: "Fill all three stat circles to clear a workout window",
-            symbolName: "target",
-            rewardTitle: "Sweeper",
-            bonusXP: 120,
+            id: "first_lock_in",
+            title: "Locked In",
+            subtitle: "Cross the white tick to complete a workout window",
+            symbolName: "checkmark.seal.fill",
+            rewardTitle: "Consistent",
+            bonusXP: 100,
             criteria: .windowsCompleted(count: 1)
         ),
         AchievementDefinition(
             id: "streak_3",
-            title: "Locked In",
-            subtitle: "Clear 3 workout windows in a row",
+            title: "Three-Peat",
+            subtitle: "Complete 3 workout windows in a row",
             symbolName: "flame.fill",
             rewardTitle: "Dialed",
             bonusXP: 180,
@@ -416,71 +409,79 @@ public struct OverloadConfig: Codable, Sendable, Equatable {
         ),
         AchievementDefinition(
             id: "streak_7",
-            title: "Unstoppable",
-            subtitle: "Clear 7 workout windows in a row",
+            title: "Relentless",
+            subtitle: "Complete 7 workout windows in a row",
             symbolName: "flame.circle.fill",
             rewardTitle: "Relentless",
-            bonusXP: 400,
+            bonusXP: 350,
             criteria: .windowStreak(count: 7)
         ),
         AchievementDefinition(
-            id: "cardio_lv5",
-            title: "Redline Engine",
-            subtitle: "Reach Cardio Level 5",
-            symbolName: "bolt.heart.fill",
-            bonusXP: 150,
-            criteria: .statLevel(stat: .cardio, level: 5)
+            id: "strength_lv2",
+            title: "Rising Force",
+            subtitle: "Reach Strength Level 2/4",
+            symbolName: "heart.fill",
+            bonusXP: 120,
+            criteria: .statLevel(stat: .strength, level: 2)
         ),
         AchievementDefinition(
-            id: "endurance_lv5",
-            title: "Iron Lungs",
-            subtitle: "Reach Endurance Level 5",
-            symbolName: "lungs.fill",
-            bonusXP: 150,
-            criteria: .statLevel(stat: .endurance, level: 5)
-        ),
-        AchievementDefinition(
-            id: "strength_lv5",
-            title: "Heavy Metal",
-            subtitle: "Reach Strength Level 5",
-            symbolName: "dumbbell.fill",
-            bonusXP: 150,
-            criteria: .statLevel(stat: .strength, level: 5)
-        ),
-        AchievementDefinition(
-            id: "player_lv10",
-            title: "Hustler Status",
-            subtitle: "Reach overall Player Level 10",
-            symbolName: "crown.fill",
-            rewardTitle: "Hustler",
+            id: "strength_lv4",
+            title: "Iron Regime",
+            subtitle: "Reach Strength Level 4/4",
+            symbolName: "heart.circle.fill",
+            rewardTitle: "Iron",
             bonusXP: 300,
-            criteria: .playerLevel(level: 10)
+            criteria: .statLevel(stat: .strength, level: 4)
         ),
         AchievementDefinition(
-            id: "boxing_5",
-            title: "Prize Fighter",
-            subtitle: "Log 5 Boxing sessions",
+            id: "cardio_lv2",
+            title: "Second Wind",
+            subtitle: "Reach Cardio Level 2/4",
+            symbolName: "bolt.fill",
+            bonusXP: 120,
+            criteria: .statLevel(stat: .cardio, level: 2)
+        ),
+        AchievementDefinition(
+            id: "cardio_lv4",
+            title: "Engine Regime",
+            subtitle: "Reach Cardio Level 4/4",
+            symbolName: "bolt.circle.fill",
+            rewardTitle: "Engine",
+            bonusXP: 300,
+            criteria: .statLevel(stat: .cardio, level: 4)
+        ),
+        AchievementDefinition(
+            id: "focus_lv2",
+            title: "Clear Mind",
+            subtitle: "Reach Focus Level 2/4",
+            symbolName: "eye.fill",
+            bonusXP: 120,
+            criteria: .statLevel(stat: .focus, level: 2)
+        ),
+        AchievementDefinition(
+            id: "balanced_trio",
+            title: "Triple Pillar",
+            subtitle: "Earn progress in Strength, Cardio, and Focus",
+            symbolName: "circle.hexagongrid.fill",
+            rewardTitle: "Balanced",
+            bonusXP: 200,
+            criteria: .allCoreStatsTrained
+        ),
+        AchievementDefinition(
+            id: "heavy_bag_5",
+            title: "Heavy Hitter",
+            subtitle: "Complete 5 Boxing / Heavy Bag sessions",
             symbolName: "figure.boxing",
             bonusXP: 150,
             criteria: .activityCount(activity: .boxing, count: 5)
         ),
         AchievementDefinition(
-            id: "all_rounder",
-            title: "Hybrid Athlete",
-            subtitle: "Log at least one session in every activity",
-            symbolName: "star.circle.fill",
-            rewardTitle: "Hybrid",
-            bonusXP: 350,
-            criteria: .allActivitiesSampled
-        ),
-        AchievementDefinition(
-            id: "overload_surge",
-            title: "Overload Surge",
-            subtitle: "Push any stat's progressive overload multiplier to 1.25x",
-            symbolName: "arrow.up.right.circle.fill",
-            rewardTitle: "Overloaded",
-            bonusXP: 250,
-            criteria: .overloadFactorReached(factor: 1.25)
+            id: "sets_15",
+            title: "Circuit Builder",
+            subtitle: "Log 15 strength sets across exercises",
+            symbolName: "dumbbell.fill",
+            bonusXP: 160,
+            criteria: .strengthSetsLogged(count: 15)
         ),
     ]
 }
