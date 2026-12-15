@@ -48,6 +48,33 @@ No paid Apple Developer account is needed to install and test Overload on your o
 
 ---
 
+## Screenshots
+
+Captured from the watchOS 11 and iOS 18 Simulators using deterministic demo scenes (`-overload-demo-scene`), with ring states checked against the design spec.
+
+### Apple Watch (watchOS)
+
+<table>
+  <tr>
+    <td align="center"><img src="docs/screenshots/watch-home-open.png" width="200" alt="Watch home: Strength workout window open, target band and white tick"/><br/><sub>Home: window open</sub></td>
+    <td align="center"><img src="docs/screenshots/watch-in-progress.png" width="200" alt="Watch Strength detail: in progress inside the 33.3% slice"/><br/><sub>Strength: in progress</sub></td>
+    <td align="center"><img src="docs/screenshots/watch-completed-rest.png" width="200" alt="Watch Cardio detail: completed white ring with Rest and recover card"/><br/><sub>Cardio: completed, rest</sub></td>
+    <td align="center"><img src="docs/screenshots/watch-focus.png" width="200" alt="Watch Focus detail: permanent lavender ring"/><br/><sub>Focus: permanent</sub></td>
+  </tr>
+</table>
+
+### iPhone Companion
+
+<table>
+  <tr>
+    <td align="center"><img src="docs/screenshots/companion-dashboard-open-rest.png" width="240" alt="Companion dashboard: Strength window open, Cardio resting"/><br/><sub>Dashboard: window open and resting</sub></td>
+    <td align="center"><img src="docs/screenshots/companion-in-progress.png" width="240" alt="Companion dashboard: Strength in progress, Cardio closing soon"/><br/><sub>Dashboard: in progress and closing soon</sub></td>
+    <td align="center"><img src="docs/screenshots/companion-history.png" width="240" alt="Companion history: stat progression, window log, and sessions"/><br/><sub>History: progression and logs</sub></td>
+  </tr>
+</table>
+
+---
+
 ## Feature Overview
 
 ### Three Core Stats & 360° Rings
