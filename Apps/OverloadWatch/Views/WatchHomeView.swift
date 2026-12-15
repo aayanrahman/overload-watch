@@ -1,0 +1,201 @@
+import OverloadCore
+import SwiftUI
+
+/// Primary watchOS home dashboard faithfully built around Overload's three independent stat cards:
+/// Strength Workout (pink heart), Cardio Workout (mint lightning), and Focus (lavender eye, permanent).
+struct WatchHomeView: View {
+    @Bindable var store: OverloadStore
+    @Bindable var workoutManager: LiveWorkoutManager
+
+    @State private var pickerStatFilter: Stat?
+    @State private var showingActivityPicker = false
+    @State private var showingStrengthLogger = false
+    @State private var showingLiveWorkout = false
+    @State private var latestSummary: WorkoutRewardSummary?
+
+    var body: some View {
+        NavigationStack {
+            TimelineView(.periodic(from: .now, by: 30)) { context in
+                let now = context.date
+                let state = store.playerState
+                let readiness = state.readiness(at: now, config: store.engine.config)
+
+                ScrollView {
+                    VStack(spacing: 10) {
+                        headerRow(state: state, readiness: readiness)
+
+                        if let dropMsg = store.levelDropBannerMessage {
+                            levelDropAlert(dropMsg)
+                        }
+
+                        // Three core stat cards: Strength, Cardio, Focus
+                        ForEach(Stat.allCases) { stat in
+                            NavigationLink {
+                                WatchStatsDetailView(
+                                    stat: stat,
+                                    store: store,
+                                    onStartLiveActivity: { activity in
+                                        launchLiveWorkout(activity)
+                                    },
+                                    onOpenStrengthLogger: {
+                                        showingStrengthLogger = true
+                                    },
+                                    onSummary: { summary in
+                                        latestSummary = summary
+                                    }
+                                )
+                            } label: {
+                                StatDashboardCardView(
+                                    stat: stat,
+                                    progress: state.progress(for: stat),
+                                    window: state.window(for: stat),
+                                    showWindowCountdown: state.shouldShowWindowCountdownBar(for: stat),
+                                    now: now,
+                                    closingWarningSeconds: store.engine.config.windowSchedule.closingWarningSeconds,
+                                    compact: true
+                                )
+                            }
+                            .buttonStyle(.plain)
+                        }
+
+                        // Quick launch actions
+                        HStack(spacing: 6) {
+                            Button {
+                                WatchHaptics.tap()
+                                showingStrengthLogger = true
+                            } label: {
+                                Label("Sets", systemImage: "dumbbell.fill")
+                                    .font(.system(.caption2, design: .rounded, weight: .bold))
+                                    .frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .tint(OverloadTheme.strength)
+                            .foregroundStyle(Color.black)
+
+                            Button {
+                                WatchHaptics.tap()
+                                pickerStatFilter = nil
+                                showingActivityPicker = true
+                            } label: {
+                                Label("Train", systemImage: "figure.run")
+                                    .font(.system(.caption2, design: .rounded, weight: .bold))
+                                    .frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .tint(OverloadTheme.cardio)
+                            .foregroundStyle(Color.black)
+                        }
+                    }
+                    .padding(.horizontal, 6)
+                    .padding(.bottom, 12)
+                }
+                .background(OverloadTheme.background)
+                .onChange(of: Int(now.timeIntervalSince1970) / 30) { _, _ in
+                    store.refreshState(at: now)
+                }
+            }
+            .sheet(isPresented: $showingStrengthLogger) {
+                StrengthSetLoggerView(store: store)
+            }
+            .sheet(isPresented: $showingActivityPicker) {
+                ActivityPickerView(
+                    statFilter: pickerStatFilter,
+                    state: store.playerState
+                ) { activity in
+                    showingActivityPicker = false
+                    launchLiveWorkout(activity)
+                }
+            }
+            .fullScreenCover(isPresented: $showingLiveWorkout) {
+                LiveWorkoutView(
+                    store: store,
+                    workoutManager: workoutManager
+                ) { summary in
+                    showingLiveWorkout = false
+                    latestSummary = summary
+                } onDiscard: {
+                    showingLiveWorkout = false
+                }
+            }
+            .sheet(item: $latestSummary) { summary in
+                WorkoutSummaryView(summary: summary, store: store) {
+                    let stat = summary.primaryStat
+                    latestSummary = nil
+                    if stat.hasWorkoutWindow {
+                        store.acknowledgeWindowTransition(for: stat)
+                    }
+                }
+            }
+        }
+    }
+
+    private func launchLiveWorkout(_ activity: ActivityType) {
+        Task {
+            await store.requestHealthKitAuthorization()
+            await workoutManager.start(activity: activity)
+            showingLiveWorkout = true
+        }
+    }
+
+    private func headerRow(state: PlayerState, readiness: ReadinessStatus) -> some View {
+        HStack(spacing: 6) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text("Overload")
+                    .font(.system(.caption, weight: .bold))
+                    .foregroundStyle(OverloadTheme.textPrimary)
+                Text(readiness.displayTitle)
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(OverloadTheme.color(for: readiness))
+            }
+
+            Spacer()
+
+            if state.streak.currentWindowStreak > 0 {
+                HStack(spacing: 2) {
+                    Image(systemName: "flame.fill")
+                        .font(.system(size: 10))
+                        .foregroundStyle(OverloadTheme.warning)
+                    Text("\(state.streak.currentWindowStreak)")
+                        .font(.system(size: 10, weight: .bold, design: .rounded))
+                        .foregroundStyle(OverloadTheme.warning)
+                        .monospacedDigit()
+                }
+                .padding(.horizontal, 6)
+                .padding(.vertical, 3)
+                .background(OverloadTheme.warning.opacity(0.16), in: Capsule())
+            }
+
+            Text("LV \(state.playerLevel)")
+                .font(.system(size: 10, weight: .bold, design: .rounded))
+                .foregroundStyle(OverloadTheme.textSecondary)
+                .monospacedDigit()
+                .padding(.horizontal, 6)
+                .padding(.vertical, 3)
+                .background(OverloadTheme.surfaceElevated, in: Capsule())
+        }
+        .padding(.horizontal, 4)
+    }
+
+    private func levelDropAlert(_ message: String) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: "arrow.down.circle.fill")
+                .font(.caption)
+                .foregroundStyle(OverloadTheme.decay)
+            Text(message)
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(OverloadTheme.textPrimary)
+                .lineLimit(2)
+            Spacer()
+            Button {
+                store.levelDropBannerMessage = nil
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 9, weight: .bold))
+                    .foregroundStyle(OverloadTheme.textMuted)
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(8)
+        .background(OverloadTheme.decayWash, in: RoundedRectangle(cornerRadius: 10))
+    }
+}
