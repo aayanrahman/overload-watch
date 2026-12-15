@@ -93,12 +93,15 @@ public final class PersistedWorkout {
 /// Builds a SwiftData `ModelContainer`, using the App Group container when provisioned
 /// and falling back cleanly to the local sandbox (e.g. Free Apple ID signing).
 public enum OverloadContainerFactory {
-    public static let schema = Schema([
-        PersistedProfile.self,
-        PersistedWorkout.self,
-    ])
+    public static func makeSchema() -> Schema {
+        Schema([
+            PersistedProfile.self,
+            PersistedWorkout.self,
+        ])
+    }
 
     public static func makeContainer(inMemory: Bool = false) -> ModelContainer {
+        let schema = makeSchema()
         if inMemory {
             let config = ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)
             do {
