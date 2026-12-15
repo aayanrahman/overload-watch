@@ -1,2 +1,132 @@
-# overload-watch
-A gamified Apple Watch fitness app inspired by GTA 6's in-game fitness app: Cardio, Endurance and Strength levels, workout windows, and progressive overload.
+# Overload
+
+A native gamified Apple Watch fitness app (with an iPhone companion) built around **three circular progress rings, independent timed workout windows, progressive overload, and recovery cooldowns** — backed by real Apple Watch biometrics (`HKWorkoutSession` / `HKLiveWorkoutBuilder`) and Apple HealthKit, running 100% on-device.
+
+> Original branding, visuals, and copy only. No third-party trademarks, logos, fonts, or game assets are included.
+
+---
+
+## Feature Overview
+
+### Three Core Stats & 360° Rings
+| Stat | Accent | Icon | Role | Window & Decay |
+| --- | --- | --- | --- | --- |
+| **Strength** (`Strength Workout`) | `#FBB4D0` Pink | Heart | Health & muscle via logged sets or HealthKit strength workouts | Independent window, cooldown & decay |
+| **Cardio** (`Cardio Workout`) | `#85ECDA` Mint | Lightning | Stamina & endurance via running, cycling, swimming, rowing, walking & heavy bag | Independent window, cooldown & decay |
+| **Focus** (`Focus`) | `#B799FF` Lavender | Eye | Permanent calm & concentration via meditation, yoga & skill sports | **Permanent** — no window, no cooldown, no decay |
+
+### Circle-Filling, Workout Window & Cooldown Loop
+- **33.3% (120°) Slice per Window:** Each open Strength or Cardio window renders a dark `#222428` ring track, your earned arc in the stat color, a translucent (~35%) target band covering the next `33.3%` slice of the level, and a **crisp white radial tick mark (`#FFFFFF`)** at the end of that slice. Three completed windows advance a stat by a full level (`Level 1/4` → `4/4`, with data-driven support for `5/5` Peak).
+- **Cross the White Tick to Lock In:** Leaving a session early warns *"Finish the session to lock in your gains."* Crossing the white tick banks the slice, plays watchOS haptics, turns the entire earned arc **crisp white (`#F2F4F8`)**, and switches the sub-card to the neutral gray *"Session complete. Rest and recover."* state (clock icon, no numeric timer) for a configurable cooldown (~24h default).
+- **Draining Window Bar & Warnings:** Active windows display a tinted `Workout window` sub-card with an hourglass and a draining capsule bar. Windows nearing expiry switch to *"Window closing soon..."* (`< 8h` default).
+- **Missed-Window Decay & Level Drops:** Letting an active window expire clears unbanked session progress, breaks your window streak, and applies decay that can drop a stat level (*"You dropped a level."*). An optional **Rest / Injury Freeze** pauses expiry and decay during travel or recovery.
+- **Movement Variety & Activity Caps:**
+  - **Strength Equipment Variety Lockout:** Logging a set on an exercise (Bench Press, Squat, Deadlift, Pull-Ups, Kettlebell Swings, etc.) padlocks that station for the rest of the Strength window so ~3 distinct movements fill the ring.
+  - **Heavy Bag / Boxing Cap:** Heavy bag sessions cap halfway (`50%`) through a Cardio window, prompting you to mix in another cardio mode to close the ring.
+- **Progressive Overload & Diminishing Returns:** Each stat and strength exercise maintains a rolling performance baseline. Beating your baseline awards an overload multiplier (up to `1.25x`) to close rings faster, while repeating light under-loaded effort yields diminishing returns (`0.35x`–`0.99x`).
+- **Optional Recovery Shortcut:** Logging post-workout recovery protein cuts remaining cooldown by 50% down to a healthy 12-hour floor (once per cooldown).
+- **HealthKit Backfill:** Imports past Apple Health workouts and Mindful Sessions chronologically (deduplicated by `UUID`) to backfill levels, XP, and achievements.
+
+---
+
+## Architecture
+
+```
+overload-watch/
+├── Packages/
+│   └── OverloadCore/                 # Pure-Swift 6 domain package (Foundation only; Linux & macOS)
+│       ├── Sources/OverloadCore/
+│       │   ├── Models/               # Stat, ActivityType, StrengthExercise, WorkoutRecord, WorkoutWindow, PlayerState
+│       │   ├── Config/               # OverloadConfig (Codable JSON-tunable curves, windows, overload, decay, achievements)
+│       │   └── Engine/               # OverloadEngine, WindowScheduler, ProgressiveOverloadEngine, LevelCurve, AchievementEngine
+│       └── Tests/OverloadCoreTests/  # Swift Testing unit suite (30 tests across 5 suites)
+├── Apps/
+│   ├── Shared/
+│   │   ├── CoreUI/                   # OverloadTheme, OverloadRingView, WorkoutWindowSubCardView, WidgetSnapshot, formatters
+│   │   └── Services/                 # SwiftData models, OverloadStore, HealthKitManager, WatchConnectivityBridge
+│   ├── OverloadWatch/                # Primary watchOS 11+ standalone SwiftUI app + HKWorkoutSession live HUD + set logger + haptics
+│   ├── OverloadWatchWidgets/         # WidgetKit watchOS complications (Circular, Rectangular, Corner, Inline)
+│   └── OverloadCompanion/            # iOS 18+ companion app (Dashboard, Set Logger, Swift Charts History, Achievements)
+├── Config/
+│   ├── Base.xcconfig                 # Shared bundle prefix, App Group ID, Swift 6 strict concurrency
+│   └── Local.xcconfig.example        # Gitignored template for personal Team ID & bundle prefix
+├── scripts/
+│   └── generate-project.sh           # Generates Overload.xcodeproj via XcodeGen
+├── project.yml                       # Reproducible XcodeGen project specification
+└── .github/workflows/ci.yml          # SHA-pinned GitHub Actions CI (Linux core tests + macOS Xcode builds)
+```
+
+All game balance parameters (window durations, cooldown length, protein shortcut reduction, 33.3% slice cap, progressive overload scaling, decay thresholds, activity mappings, ranks, and achievements) live in `OverloadConfig` (`Codable`, JSON round-trip tested), making future retuning a pure config edit.
+
+---
+
+## Getting Started
+
+### Prerequisites
+- **macOS** with **Xcode 26+** (tested against watchOS 11+ / iOS 18+ SDKs and Swift 6)
+- **[XcodeGen](https://github.com/yonaskolb/XcodeGen)** (`brew install xcodegen`)
+
+### 1. Run Pure-Swift Core Tests (macOS or Linux)
+```bash
+swift test --package-path Packages/OverloadCore
+```
+
+### 2. Generate & Open the Xcode Project
+```bash
+brew install xcodegen
+./scripts/generate-project.sh
+open Overload.xcodeproj
+```
+
+### 3. Run on Apple Watch & iPhone Simulators
+1. In Xcode, select the **`OverloadWatch`** scheme (primary target) and pick any watchOS 11+ Simulator (e.g., *Apple Watch Series 10 (46mm)*).
+2. Press **Cmd + R** to launch the Watch app.
+3. Because the Simulator does not stream live biometric heart-rate sensors, each stat detail screen includes **Simulate Session** and **Skip Cooldown (Sim)** buttons, and **LiveWorkoutManager** gracefully falls back to a local timer if `HKWorkoutSession` is unavailable in Simulator.
+4. To test the iPhone companion alongside the Watch app, switch to the **`OverloadCompanion`** scheme and run on an iOS 18+ Simulator (paired with a Watch Simulator for WatchConnectivity sync).
+
+---
+
+## Running on a Real Apple Watch (Signing Notes)
+
+### Configure Local Signing
+1. Copy the gitignored signing template:
+   ```bash
+   cp Config/Local.xcconfig.example Config/Local.xcconfig
+   ```
+2. Edit `Config/Local.xcconfig` with a unique reverse-DNS prefix and your Apple Team ID:
+   ```
+   DEVELOPMENT_TEAM = YOUR_TEAM_ID
+   OVERLOAD_BUNDLE_ID_PREFIX = com.yourname
+   OVERLOAD_APP_GROUP_ID = group.$(OVERLOAD_BUNDLE_ID_PREFIX).overload
+   ```
+3. Regenerate the project (`./scripts/generate-project.sh`) and open `Overload.xcodeproj`.
+4. On your iPhone and Apple Watch, enable **Settings → Privacy & Security → Developer Mode**.
+
+### Free Apple ID (Personal Team) vs. Paid Apple Developer Program
+- **Paid Apple Developer Account ($99/yr):** Supports all configured capabilities out of the box — **HealthKit**, **App Groups** (shared SwiftData + Watch complication snapshots), and year-long provisioning.
+- **Free Apple ID (Personal Team):**
+  - Free Personal Teams **do not support App Groups (`com.apple.security.application-groups`)** and have limited HealthKit device provisioning depending on Xcode/iOS version.
+  - To run on your own device with a free Apple ID:
+    1. In Xcode, select each target (`OverloadWatch`, `OverloadWatchWidgets`, `OverloadCompanion`) → **Signing & Capabilities**.
+    2. Choose your **Personal Team** and remove the **App Groups** capability (and **HealthKit** capability if Xcode flags it as unsupported for your Personal Team).
+    3. **Built-in graceful fallback:** `OverloadContainerFactory` and `WidgetSnapshotStore` detect at runtime when the App Group container is unavailable and automatically fall back to the local sandbox (`ModelConfiguration` + `UserDefaults.standard`), so the Watch app runs without crashing (complications simply display placeholder data when App Groups are disabled).
+  - Provisioning profiles signed with a free Apple ID expire after **7 days** and must be re-run from Xcode to renew.
+
+---
+
+## Roadmap
+
+### V1 (Scaffolded in this repo)
+- Pure-Swift `OverloadCore` package with 30 unit tests (Linux & macOS CI)
+- Strength, Cardio & Focus 360° rings with translucent 33.3% target band, crisp white tick, and locked resting white state
+- Independent Strength & Cardio windows, draining capsule countdown bar, closing-soon warnings, early-exit lock-in prompt, missed-window decay with level drops, and Rest / Injury Freeze
+- Strength set logger with per-window equipment variety lockout & Heavy Bag per-window cap
+- watchOS standalone app (`HKWorkoutSession` / `HKLiveWorkoutBuilder`), haptics, WidgetKit complications, SwiftData persistence, HealthKit backfill, and iOS companion app
+
+### V2 (Next Iterations)
+- **Custom App Icon Artwork:** Original dark-indigo squircle with Overload's three concentric neon arcs (`1024×1024` watchOS & iOS icons)
+- **Background HealthKit Auto-Import:** `HKObserverQuery` + `enableBackgroundDelivery` so workouts tracked in Apple's native Workout app or Strava/Hevy automatically fill rings in the background
+- **Heart Rate Zone Tempo Arc:** Karvonen Zone 2–4 target-zone dial around the live Watch cardio ring with optional zone haptics
+- **Sleep-Based Morning Unlock:** HealthKit `sleepAnalysis` integration to detect well-rested morning wake unlocks (`>= 7h` sleep and `>= 12h` elapsed)
+- **iOS Home/Lock Widgets & Live Activities (`ActivityKit`):** Dynamic Island live ring progress during workouts and closing-soon pills
+- **Duo / Training Partner Mode:** Optional CloudKit shared accountability windows and streaks
