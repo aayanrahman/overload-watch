@@ -1,0 +1,68 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  core-tests-linux:
+    name: OverloadCore Tests (Linux)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Set up Swift 6
+        uses: swift-actions/setup-swift@7ca6abe6b3b0e8b5421b88be48feee39cbf52c6a # v2
+        with:
+          swift-version: "6.0"
+
+      - name: Run OverloadCore unit tests
+        working-directory: Packages/OverloadCore
+        run: swift test --enable-code-coverage
+
+  apple-ci-macos:
+    name: OverloadCore & Xcode Simulator Builds (macOS)
+    runs-on: macos-15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Show Xcode version
+        run: xcodebuild -version && swift --version
+
+      - name: Run OverloadCore unit tests on macOS
+        working-directory: Packages/OverloadCore
+        run: swift test
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Overload.xcodeproj
+        run: xcodegen generate --spec project.yml
+
+      - name: Build OverloadWatch (watchOS Simulator)
+        run: |
+          xcodebuild build \
+            -project Overload.xcodeproj \
+            -scheme OverloadWatch \
+            -destination 'generic/platform=watchOS Simulator' \
+            -configuration Debug \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY=""
+
+      - name: Build OverloadCompanion (iOS Simulator)
+        run: |
+          xcodebuild build \
+            -project Overload.xcodeproj \
+            -scheme OverloadCompanion \
+            -destination 'generic/platform=iOS Simulator' \
+            -configuration Debug \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY=""

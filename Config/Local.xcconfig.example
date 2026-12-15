@@ -1,0 +1,8 @@
+// Copy this file to Config/Local.xcconfig (gitignored) to build and sign on your real Apple Watch / iPhone.
+//
+// 1. Find your Team ID in Xcode -> Settings -> Accounts (or pick your Personal Team in Signing & Capabilities).
+// 2. Choose a globally unique reverse-DNS prefix so bundle IDs don't collide with other developers.
+
+DEVELOPMENT_TEAM = YOUR_TEAM_ID_HERE
+OVERLOAD_BUNDLE_ID_PREFIX = com.yourname
+OVERLOAD_APP_GROUP_ID = group.$(OVERLOAD_BUNDLE_ID_PREFIX).overload

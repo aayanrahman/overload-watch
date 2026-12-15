@@ -1,0 +1,14 @@
+// Shared build configuration for Overload Watch & iPhone Companion.
+// Override DEVELOPMENT_TEAM and OVERLOAD_BUNDLE_ID_PREFIX in Config/Local.xcconfig (gitignored).
+
+OVERLOAD_BUNDLE_ID_PREFIX = com.overloadapp
+OVERLOAD_APP_GROUP_ID = group.$(OVERLOAD_BUNDLE_ID_PREFIX).overload
+
+MARKETING_VERSION = 0.1.0
+CURRENT_PROJECT_VERSION = 1
+
+SWIFT_VERSION = 6.0
+SWIFT_STRICT_CONCURRENCY = complete
+CODE_SIGN_STYLE = Automatic
+
+#include? "Local.xcconfig"
