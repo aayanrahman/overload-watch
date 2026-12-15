@@ -1,7 +1,8 @@
 import Foundation
 
 /// Detailed breakdown returned after applying a workout to `PlayerState`.
-public struct WorkoutRewardSummary: Sendable, Equatable {
+public struct WorkoutRewardSummary: Sendable, Equatable, Identifiable {
+    public var id: UUID { workout.id }
     public let workout: WorkoutRecord
     public let xpGainedByStat: [Stat: Double]
     public let ringPointsGainedByStat: [Stat: Double]
