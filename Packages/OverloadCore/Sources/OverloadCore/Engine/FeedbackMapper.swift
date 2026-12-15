@@ -1,0 +1,205 @@
+import Foundation
+
+/// Discrete app events in the Overload ring & window loop that trigger audio + haptic feedback.
+public enum FeedbackEvent: String, CaseIterable, Codable, Sendable, Hashable {
+    /// An independent Strength or Cardio workout window opened.
+    case windowOpened
+    /// An active workout window entered its closing-soon warning threshold.
+    case windowClosingWarning
+    /// Ring progress advanced (strength set logged, cardio progress tick, or partial workout).
+    case progressTick
+    /// User crossed the crisp white target tick and locked in the 33.3% window slice (hero cue).
+    case windowLockedIn
+    /// A stat or overall player level increased.
+    case levelUp
+    /// A missed workout window triggered decay that dropped a stat level.
+    case levelLost
+    /// User tapped a padlocked strength exercise or attempted training during resting cooldown.
+    case equipmentLockedOrResting
+    /// Permanent Focus progress earned (meditation, yoga, or skill sport).
+    case focusGain
+}
+
+/// Identifiers for Overload's original synthesized sound effect assets (`Apps/Shared/Resources/Sounds`).
+public enum SoundEffectID: String, CaseIterable, Codable, Sendable, Hashable {
+    case windowOpen = "overload_window_open"
+    case windowClosing = "overload_window_closing"
+    case progressTick = "overload_progress_tick"
+    case windowLockIn = "overload_window_lock_in"
+    case levelUp = "overload_level_up"
+    case levelLost = "overload_level_lost"
+    case lockedOrResting = "overload_locked_or_resting"
+    case focusGain = "overload_focus_gain"
+
+    public var resourceName: String { rawValue }
+    public var fileExtension: String { "wav" }
+    public var filename: String { "\(rawValue).\(fileExtension)" }
+
+    public var displayName: String {
+        switch self {
+        case .windowOpen: "Workout Window Open"
+        case .windowClosing: "Window Closing Warning"
+        case .progressTick: "Progress Tick"
+        case .windowLockIn: "White-Tick Lock-In"
+        case .levelUp: "Level Up"
+        case .levelLost: "Level Lost / Decay"
+        case .lockedOrResting: "Locked / Resting"
+        case .focusGain: "Focus Gain"
+        }
+    }
+}
+
+/// Platform-agnostic haptic cue mapped to watchOS `WKHapticType` in the Watch target.
+public enum HapticCue: String, CaseIterable, Codable, Sendable, Hashable {
+    case notification
+    case directionUp
+    case directionDown
+    case success
+    case failure
+    case retry
+    case start
+    case stop
+    case click
+}
+
+/// Paired audio + haptic instruction produced by `FeedbackMapper`.
+public struct FeedbackCue: Codable, Sendable, Equatable, Hashable {
+    public let event: FeedbackEvent
+    public let sound: SoundEffectID
+    public let primaryHaptic: HapticCue
+    /// Optional follow-up haptic (e.g. `.directionUp` 0.18s after `.success` on level-up).
+    public let secondaryHaptic: HapticCue?
+    public let secondaryHapticDelaySeconds: TimeInterval
+    /// Suggested playback volume (`0.0...1.0`) relative to device media/ambient level.
+    public let defaultVolume: Float
+
+    public init(
+        event: FeedbackEvent,
+        sound: SoundEffectID,
+        primaryHaptic: HapticCue,
+        secondaryHaptic: HapticCue? = nil,
+        secondaryHapticDelaySeconds: TimeInterval = 0,
+        defaultVolume: Float = 0.8
+    ) {
+        self.event = event
+        self.sound = sound
+        self.primaryHaptic = primaryHaptic
+        self.secondaryHaptic = secondaryHaptic
+        self.secondaryHapticDelaySeconds = max(0, secondaryHapticDelaySeconds)
+        self.defaultVolume = min(max(defaultVolume, 0), 1)
+    }
+}
+
+/// Pure, deterministic mapping from Overload domain events & engine outcomes to sound + haptic cues.
+public enum FeedbackMapper {
+    public static func cue(for event: FeedbackEvent) -> FeedbackCue {
+        switch event {
+        case .windowOpened:
+            FeedbackCue(
+                event: .windowOpened,
+                sound: .windowOpen,
+                primaryHaptic: .notification,
+                defaultVolume: 0.78
+            )
+        case .windowClosingWarning:
+            FeedbackCue(
+                event: .windowClosingWarning,
+                sound: .windowClosing,
+                primaryHaptic: .retry,
+                defaultVolume: 0.75
+            )
+        case .progressTick:
+            FeedbackCue(
+                event: .progressTick,
+                sound: .progressTick,
+                primaryHaptic: .click,
+                defaultVolume: 0.62
+            )
+        case .windowLockedIn:
+            FeedbackCue(
+                event: .windowLockedIn,
+                sound: .windowLockIn,
+                primaryHaptic: .success,
+                defaultVolume: 0.95
+            )
+        case .levelUp:
+            FeedbackCue(
+                event: .levelUp,
+                sound: .levelUp,
+                primaryHaptic: .success,
+                secondaryHaptic: .directionUp,
+                secondaryHapticDelaySeconds: 0.18,
+                defaultVolume: 0.98
+            )
+        case .levelLost:
+            FeedbackCue(
+                event: .levelLost,
+                sound: .levelLost,
+                primaryHaptic: .failure,
+                secondaryHaptic: .directionDown,
+                secondaryHapticDelaySeconds: 0.16,
+                defaultVolume: 0.82
+            )
+        case .equipmentLockedOrResting:
+            FeedbackCue(
+                event: .equipmentLockedOrResting,
+                sound: .lockedOrResting,
+                primaryHaptic: .retry,
+                defaultVolume: 0.58
+            )
+        case .focusGain:
+            FeedbackCue(
+                event: .focusGain,
+                sound: .focusGain,
+                primaryHaptic: .success,
+                defaultVolume: 0.76
+            )
+        }
+    }
+
+    /// Selects the single highest-priority feedback event for a logged strength set outcome.
+    public static func event(for outcome: StrengthSetOutcome) -> FeedbackEvent {
+        switch outcome {
+        case .logged(_, _, _, let windowLockedIn, let statLeveledUp, _):
+            if statLeveledUp != nil { return .levelUp }
+            if windowLockedIn { return .windowLockedIn }
+            return .progressTick
+        case .exerciseLockedForWindow, .windowInCooldown:
+            return .equipmentLockedOrResting
+        }
+    }
+
+    /// Selects the single highest-priority feedback event for a completed workout summary.
+    public static func event(for summary: WorkoutRewardSummary) -> FeedbackEvent? {
+        if summary.didStatLevelUp || summary.didPlayerLevelUp {
+            return .levelUp
+        }
+        if summary.windowLockedIn {
+            return .windowLockedIn
+        }
+        if summary.primaryStat == .focus && summary.ringProgressDelta > 0 {
+            return .focusGain
+        }
+        if summary.ringProgressDelta > 0 || summary.totalXPGained > 0 {
+            return .progressTick
+        }
+        if summary.hitActivityWindowCap || !summary.wasInsideActiveWindow {
+            return .equipmentLockedOrResting
+        }
+        return nil
+    }
+
+    /// Selects the single highest-priority feedback event for a periodic window refresh report.
+    public static func event(for report: WindowRefreshReport) -> FeedbackEvent? {
+        if !report.lostLevelStats.isEmpty {
+            return .levelLost
+        }
+        if !report.closingSoonStats.isEmpty {
+            return .windowClosingWarning
+        }
+        if !report.openedWindows.isEmpty {
+            return .windowOpened
+        }
+        return nil
+    }
+}
