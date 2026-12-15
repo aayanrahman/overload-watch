@@ -18,12 +18,12 @@ struct WatchStatsDetailView: View {
         let isResting = window?.state.showsLockedWhiteRing == true
 
         ScrollView {
-            VStack(spacing: 10) {
+            VStack(spacing: 8) {
                 OverloadRingView(
                     stat: stat,
                     progress: progress,
                     window: window,
-                    diameter: 76
+                    diameter: 64
                 )
 
                 VStack(spacing: 2) {
@@ -142,6 +142,7 @@ struct WatchStatsDetailView: View {
                 .buttonStyle(.bordered)
                 .disabled(store.isSyncingHealthKit)
 
+                #if targetEnvironment(simulator)
                 Button {
                     let sampleActivity: ActivityType = switch stat {
                     case .strength: .strengthTraining
@@ -167,6 +168,7 @@ struct WatchStatsDetailView: View {
                     }
                     .buttonStyle(.bordered)
                 }
+                #endif
             }
             .padding(.horizontal, 6)
             .padding(.bottom, 12)

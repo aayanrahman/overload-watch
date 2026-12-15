@@ -295,10 +295,11 @@ public struct StatDashboardCardView: View {
         VStack(alignment: .leading, spacing: compact ? 8 : 12) {
             HStack(alignment: .center, spacing: 10) {
                 VStack(alignment: .leading, spacing: compact ? 2 : 4) {
-                    Text(stat.cardTitle)
+                    Text(compact ? stat.displayName : stat.cardTitle)
                         .font(.system(compact ? .subheadline : .headline, weight: .semibold))
                         .foregroundStyle(accent)
                         .lineLimit(1)
+                        .minimumScaleFactor(0.85)
 
                     Text(progress.levelLabel)
                         .font(.system(compact ? .caption2 : .subheadline, design: .rounded, weight: .regular))
