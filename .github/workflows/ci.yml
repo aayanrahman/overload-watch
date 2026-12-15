@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -66,3 +67,27 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY=""
+
+  capture-screenshots:
+    name: Capture Simulator Screenshots (macOS)
+    runs-on: macos-15
+    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Overload.xcodeproj
+        run: xcodegen generate --spec project.yml
+
+      - name: Boot Simulators and Capture Demo Screenshots
+        run: ./scripts/capture-screenshots.sh docs/screenshots
+
+      - name: Upload Simulator Screenshots Artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: overload-simulator-screenshots
+          path: docs/screenshots/*.png
+          if-no-files-found: error

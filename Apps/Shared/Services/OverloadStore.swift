@@ -29,12 +29,25 @@ public final class OverloadStore {
         modelContext: ModelContext,
         config: OverloadConfig = .default,
         healthKit: HealthKitManager = HealthKitManager(),
-        connectivity: WatchConnectivityBridge = WatchConnectivityBridge()
+        connectivity: WatchConnectivityBridge = WatchConnectivityBridge(),
+        demoScene: DemoScene? = nil
     ) {
         self.modelContext = modelContext
         self.engine = OverloadEngine(config: config)
         self.healthKit = healthKit
         self.connectivity = connectivity
+
+        if let demoScene {
+            let now = Date.now
+            self.playerState = demoScene.makePlayerState(config: config, at: now)
+            let seededWorkouts = demoScene.makeDemoWorkouts(at: now)
+            for workout in seededWorkouts {
+                modelContext.insert(workout)
+            }
+            self.recentWorkouts = seededWorkouts
+            return
+        }
+
         self.playerState = PlayerState.fresh(config: config, at: .now)
 
         loadFromSwiftData()
