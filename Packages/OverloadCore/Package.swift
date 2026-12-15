@@ -17,17 +17,11 @@ let package = Package(
     ],
     targets: [
         .target(
-            name: "OverloadCore",
-            swiftSettings: [
-                .enableUpcomingFeature("StrictConcurrency"),
-            ]
+            name: "OverloadCore"
         ),
         .testTarget(
             name: "OverloadCoreTests",
-            dependencies: ["OverloadCore"],
-            swiftSettings: [
-                .enableUpcomingFeature("StrictConcurrency"),
-            ]
+            dependencies: ["OverloadCore"]
         ),
     ]
 )
