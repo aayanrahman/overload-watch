@@ -21,23 +21,17 @@ struct OverloadWidgetProvider: TimelineProvider {
         let now = Date.now
         let snapshot = WidgetSnapshotStore.load() ?? .placeholder
 
-        var entries: [OverloadWidgetEntry] = [
-            OverloadWidgetEntry(date: now, snapshot: snapshot),
-        ]
-
-        if snapshot.windowExpiresAt > now {
-            entries.append(OverloadWidgetEntry(date: snapshot.windowExpiresAt, snapshot: snapshot))
-        }
-        if snapshot.cooldownEndsAt > now {
-            entries.append(OverloadWidgetEntry(date: snapshot.cooldownEndsAt, snapshot: snapshot))
+        var keyDates: [Date] = [now]
+        for statSnap in snapshot.stats {
+            if let exp = statSnap.windowExpiresAt, exp > now { keyDates.append(exp) }
+            if let cd = statSnap.cooldownEndsAt, cd > now { keyDates.append(cd) }
         }
 
-        let nextRefresh = [snapshot.windowExpiresAt, snapshot.cooldownEndsAt]
-            .filter { $0 > now }
-            .min() ?? now.addingTimeInterval(30 * 60)
+        let sortedDates = Array(Set(keyDates)).sorted()
+        let entries = sortedDates.map { OverloadWidgetEntry(date: $0, snapshot: snapshot) }
+        let nextRefresh = sortedDates.first(where: { $0 > now }) ?? now.addingTimeInterval(30 * 60)
 
-        let timeline = Timeline(entries: entries, policy: .after(nextRefresh))
-        completion(timeline)
+        completion(Timeline(entries: entries, policy: .after(nextRefresh)))
     }
 }
 
@@ -47,104 +41,121 @@ struct OverloadComplicationView: View {
 
     var body: some View {
         let snapshot = entry.snapshot
-        let effectiveState = snapshot.effectiveState(at: entry.date)
-        let countdownTarget = snapshot.countdownTarget(at: entry.date)
 
         switch family {
         case .accessoryCircular:
-            circularView(snapshot: snapshot, state: effectiveState)
+            circularView(snapshot: snapshot)
         case .accessoryRectangular:
-            rectangularView(snapshot: snapshot, state: effectiveState, target: countdownTarget)
+            rectangularView(snapshot: snapshot)
         case .accessoryCorner:
-            cornerView(snapshot: snapshot, state: effectiveState)
+            cornerView(snapshot: snapshot)
         case .accessoryInline:
-            inlineView(snapshot: snapshot, state: effectiveState, target: countdownTarget)
+            inlineView(snapshot: snapshot)
         default:
-            circularView(snapshot: snapshot, state: effectiveState)
+            circularView(snapshot: snapshot)
         }
     }
 
-    private func circularView(snapshot: WidgetSnapshot, state: WindowState) -> some View {
-        ZStack {
-            WindowRingsClusterView(
-                cardioProgress: snapshot.progress(for: .cardio),
-                enduranceProgress: snapshot.progress(for: .endurance),
-                strengthProgress: snapshot.progress(for: .strength),
-                outerDiameter: 44,
-                ringWidth: 3.5,
-                spacing: 1.5
-            )
-            .opacity(state.isActiveForTraining ? 1.0 : 0.45)
-
-            VStack(spacing: 0) {
-                Text("\(snapshot.playerLevel)")
-                    .font(.system(size: 13, weight: .black, design: .monospaced))
-                    .monospacedDigit()
-                Text("LV")
-                    .font(.system(size: 7, weight: .bold, design: .rounded))
-                    .foregroundStyle(.secondary)
-            }
-        }
+    /// Signature circular complication: renders the active window's OverloadRingView
+    /// (with translucent 33.3% slice + white tick, or crisp white resting ring!).
+    private func circularView(snapshot: WidgetSnapshot) -> some View {
+        let primary = snapshot.mostUrgentOpenWindow(at: entry.date) ?? snapshot.statSnapshot(for: .strength)
+        let state = primary.effectiveState(at: entry.date)
+        return OverloadRingView(
+            stat: primary.stat,
+            earnedProgress: primary.earnedProgress(at: entry.date),
+            targetBandStart: primary.lockedStartProgress,
+            targetBandEnd: primary.targetTickProgress,
+            showsTargetBand: state?.isActiveForTraining == true,
+            isLockedWhite: state?.showsLockedWhiteRing == true,
+            diameter: 44,
+            lineWidth: 5
+        )
         .containerBackground(.black, for: .widget)
     }
 
-    private func rectangularView(snapshot: WidgetSnapshot, state: WindowState, target: Date) -> some View {
-        let tint = OverloadTheme.color(for: state)
-        return HStack(spacing: 8) {
-            WindowRingsClusterView(
-                cardioProgress: snapshot.progress(for: .cardio),
-                enduranceProgress: snapshot.progress(for: .endurance),
-                strengthProgress: snapshot.progress(for: .strength),
-                outerDiameter: 38,
-                ringWidth: 3.2,
-                spacing: 1.5
-            )
+    /// Rectangular complication: all 3 Overload rings side-by-side + active draining window capsule bar.
+    private func rectangularView(snapshot: WidgetSnapshot) -> some View {
+        let urgent = snapshot.mostUrgentOpenWindow(at: entry.date)
 
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 4) {
-                    Text("LV \(snapshot.playerLevel)")
-                        .font(.system(.caption, design: .monospaced, weight: .black))
-                        .foregroundStyle(.white)
-                    Text(snapshot.rankTitle.uppercased())
-                        .font(.system(size: 9, weight: .bold, design: .rounded))
-                        .foregroundStyle(OverloadTheme.rankAccent)
-                        .lineLimit(1)
+        return VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 10) {
+                ForEach(Stat.allCases) { stat in
+                    let s = snapshot.statSnapshot(for: stat)
+                    let state = s.effectiveState(at: entry.date)
+                    VStack(spacing: 1) {
+                        OverloadRingView(
+                            stat: stat,
+                            earnedProgress: s.earnedProgress(at: entry.date),
+                            targetBandStart: s.lockedStartProgress,
+                            targetBandEnd: s.targetTickProgress,
+                            showsTargetBand: state?.isActiveForTraining == true,
+                            isLockedWhite: state?.showsLockedWhiteRing == true,
+                            diameter: 28,
+                            lineWidth: 3.5
+                        )
+                        Text("L\(s.level)")
+                            .font(.system(size: 8, weight: .bold, design: .rounded))
+                            .foregroundStyle(OverloadTheme.textSecondary)
+                            .monospacedDigit()
+                    }
                 }
-
-                Text(state.isActiveForTraining ? "WINDOW ENDS" : "NEXT WINDOW")
-                    .font(.system(size: 8, weight: .black, design: .rounded))
-                    .foregroundStyle(tint)
-
-                Text(target, style: .timer)
-                    .font(.system(.caption2, design: .monospaced, weight: .bold))
-                    .foregroundStyle(.white)
-                    .monospacedDigit()
+                Spacer(minLength: 0)
             }
-            Spacer(minLength: 0)
+
+            if let urgent {
+                let accent = OverloadTheme.color(for: urgent.stat)
+                let fraction = urgent.openTimeFraction(at: entry.date)
+                HStack(spacing: 4) {
+                    Image(systemName: "hourglass")
+                        .font(.system(size: 9))
+                        .foregroundStyle(accent)
+                    GeometryReader { proxy in
+                        ZStack(alignment: .leading) {
+                            Capsule().fill(accent.opacity(0.25))
+                            Capsule().fill(accent).frame(width: max(3, proxy.size.width * fraction))
+                        }
+                    }
+                    .frame(height: 4)
+                }
+            } else {
+                HStack(spacing: 4) {
+                    Image(systemName: "clock")
+                        .font(.system(size: 9))
+                        .foregroundStyle(OverloadTheme.textSecondary)
+                    Text("Rest and recover.")
+                        .font(.system(size: 10))
+                        .foregroundStyle(OverloadTheme.textSecondary)
+                }
+            }
         }
         .containerBackground(.black, for: .widget)
     }
 
-    private func cornerView(snapshot: WidgetSnapshot, state: WindowState) -> some View {
-        let tint = OverloadTheme.color(for: state)
-        return Text("LV \(snapshot.playerLevel)")
-            .font(.system(.headline, design: .monospaced, weight: .black))
-            .foregroundStyle(tint)
+    private func cornerView(snapshot: WidgetSnapshot) -> some View {
+        let urgent = snapshot.mostUrgentOpenWindow(at: entry.date) ?? snapshot.statSnapshot(for: .strength)
+        let accent = OverloadTheme.color(for: urgent.stat)
+        let fraction = urgent.openTimeFraction(at: entry.date)
+
+        return Text("L\(urgent.level)")
+            .font(.system(.headline, design: .rounded, weight: .bold))
+            .foregroundStyle(accent)
             .widgetCurvesContent()
             .widgetLabel {
-                Gauge(value: snapshot.overallRingProgress) {
-                    Text("OVL")
-                } currentValueLabel: {
-                    Text("\(snapshot.filledRingsCount)/3")
+                Gauge(value: fraction) {
+                    Text(urgent.stat.shortName)
                 }
-                .tint(tint)
+                .tint(accent)
             }
             .containerBackground(.black, for: .widget)
     }
 
-    private func inlineView(snapshot: WidgetSnapshot, state: WindowState, target: Date) -> some View {
-        let prefix = state.isActiveForTraining ? "OPEN" : "NEXT"
-        return Text("LV \(snapshot.playerLevel) · \(prefix) \(Text(target, style: .timer))")
+    private func inlineView(snapshot: WidgetSnapshot) -> some View {
+        let str = snapshot.statSnapshot(for: .strength)
+        let crd = snapshot.statSnapshot(for: .cardio)
+        let strOpen = str.effectiveState(at: entry.date)?.isActiveForTraining == true
+        let crdOpen = crd.effectiveState(at: entry.date)?.isActiveForTraining == true
+        return Text("STR L\(str.level) \(strOpen ? "Open" : "Rest") · CRD L\(crd.level) \(crdOpen ? "Open" : "Rest")")
             .containerBackground(.black, for: .widget)
     }
 }
@@ -156,8 +167,8 @@ struct OverloadStatusWidget: Widget {
         StaticConfiguration(kind: kind, provider: OverloadWidgetProvider()) { entry in
             OverloadComplicationView(entry: entry)
         }
-        .configurationDisplayName("Overload Status")
-        .description("Shows your player level, active stat circles, and countdown to the next workout window.")
+        .configurationDisplayName("Overload Rings")
+        .description("Strength, Cardio, and Focus rings with live workout window status.")
         .supportedFamilies([
             .accessoryCircular,
             .accessoryRectangular,

@@ -1,7 +1,7 @@
 import OverloadCore
 import SwiftUI
 
-/// Live watchOS workout HUD displaying real-time biometrics, projected XP, and filling circles.
+/// Live watchOS workout HUD showing the stat's ring filling toward its crisp white target tick.
 struct LiveWorkoutView: View {
     @Bindable var store: OverloadStore
     @Bindable var workoutManager: LiveWorkoutManager
@@ -24,50 +24,58 @@ struct LiveWorkoutView: View {
 
     private var metricsPage: some View {
         let activity = workoutManager.activity ?? .running
+        let stat = activity.primaryStat
+        let accent = OverloadTheme.color(for: stat)
+        let avgHR = workoutManager.averageHeartRateBPM ?? (workoutManager.heartRateBPM > 0 ? workoutManager.heartRateBPM : nil)
         let estimate = store.engine.estimateLiveGain(
             activity: activity,
             durationSeconds: workoutManager.elapsedSeconds,
             activeCalories: workoutManager.activeCalories,
-            distanceMeters: workoutManager.distanceMeters,
-            averageHeartRate: workoutManager.averageHeartRateBPM ?? (workoutManager.heartRateBPM > 0 ? workoutManager.heartRateBPM : nil),
+            averageHeartRate: avgHR,
             state: store.playerState
         )
 
-        let window = store.playerState.currentWindow
-        let isActiveWindow = window?.state.isActiveForTraining ?? false
+        let progress = store.playerState.progress(for: stat)
+        let window = store.playerState.window(for: stat)
+        let willCrossTick = window.map { ($0.sessionProgress + estimate.estimatedRingDelta) + 1e-4 >= ($0.targetTickProgress - $0.lockedStartProgress) } ?? false
 
-        return VStack(spacing: 6) {
+        return VStack(spacing: 7) {
             HStack {
-                Label(activity.displayName.uppercased(), systemImage: activity.symbolName)
-                    .font(.system(size: 10, weight: .black, design: .rounded))
-                    .foregroundStyle(OverloadTheme.textSecondary)
+                Text(activity.displayName)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(accent)
+                    .lineLimit(1)
                 Spacer()
                 if workoutManager.phase == .paused {
-                    Text("PAUSED")
-                        .font(.system(size: 9, weight: .black, design: .rounded))
-                        .foregroundStyle(OverloadTheme.strength)
+                    Text("Paused")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(OverloadTheme.warning)
+                } else if willCrossTick {
+                    Text("Tick reached!")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(OverloadTheme.ringLockedWhite)
                 }
             }
 
             HStack(spacing: 10) {
-                WindowRingsClusterView(
-                    cardioProgress: projectedProgress(for: .cardio, window: window, added: isActiveWindow ? estimate.ringPointsByStat[.cardio] ?? 0 : 0),
-                    enduranceProgress: projectedProgress(for: .endurance, window: window, added: isActiveWindow ? estimate.ringPointsByStat[.endurance] ?? 0 : 0),
-                    strengthProgress: projectedProgress(for: .strength, window: window, added: isActiveWindow ? estimate.ringPointsByStat[.strength] ?? 0 : 0),
-                    outerDiameter: 56,
-                    ringWidth: 5,
-                    spacing: 2.5
+                OverloadRingView(
+                    stat: stat,
+                    progress: progress,
+                    window: window,
+                    liveAddedProgress: estimate.estimatedRingDelta,
+                    diameter: 58
                 )
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text(CountdownFormatter.format(seconds: workoutManager.elapsedSeconds))
-                        .font(.system(.title3, design: .monospaced, weight: .heavy))
+                        .font(.system(.title3, design: .rounded, weight: .bold))
                         .foregroundStyle(OverloadTheme.textPrimary)
                         .monospacedDigit()
 
-                    Text("+\(Int(estimate.estimatedXP)) XP")
-                        .font(.system(.caption, design: .monospaced, weight: .heavy))
-                        .foregroundStyle(OverloadTheme.windowOpen)
+                    let pctGain = Int((estimate.estimatedRingDelta * 100).rounded())
+                    Text("+\(pctGain)% ring")
+                        .font(.system(.caption2, design: .rounded, weight: .semibold))
+                        .foregroundStyle(accent)
                         .monospacedDigit()
                 }
                 Spacer(minLength: 0)
@@ -76,56 +84,63 @@ struct LiveWorkoutView: View {
             HStack(spacing: 8) {
                 metricTile(
                     icon: "heart.fill",
-                    tint: OverloadTheme.cardio,
+                    tint: OverloadTheme.strength,
                     value: workoutManager.heartRateBPM > 0 ? "\(Int(workoutManager.heartRateBPM))" : "--",
                     unit: "BPM"
                 )
 
                 metricTile(
                     icon: "flame.fill",
-                    tint: OverloadTheme.strength,
+                    tint: OverloadTheme.cardio,
                     value: "\(Int(workoutManager.activeCalories))",
                     unit: "KCAL"
                 )
             }
 
-            if workoutManager.distanceMeters > 0 {
-                HStack {
-                    Image(systemName: "figure.run")
-                        .font(.caption2)
-                        .foregroundStyle(OverloadTheme.endurance)
-                    Text(String(format: "%.2f km", workoutManager.distanceMeters / 1000.0))
-                        .font(.system(.caption, design: .monospaced, weight: .bold))
-                        .foregroundStyle(OverloadTheme.textPrimary)
-                        .monospacedDigit()
-                    Spacer()
-                }
-                .padding(.horizontal, 8)
-                .padding(.vertical, 4)
-                .background(OverloadTheme.surface, in: RoundedRectangle(cornerRadius: 8))
+            if stat.hasWorkoutWindow && !willCrossTick {
+                Text("Cross the white tick to lock in gains")
+                    .font(.system(size: 9))
+                    .foregroundStyle(OverloadTheme.textMuted)
+                    .lineLimit(1)
             }
         }
         .padding(.horizontal, 8)
     }
 
     private var controlsPage: some View {
-        VStack(spacing: 12) {
-            Text("SESSION CONTROLS")
-                .font(.system(size: 10, weight: .black, design: .rounded))
-                .foregroundStyle(OverloadTheme.textSecondary)
+        let activity = workoutManager.activity ?? .running
+        let stat = activity.primaryStat
+        let avgHR = workoutManager.averageHeartRateBPM ?? (workoutManager.heartRateBPM > 0 ? workoutManager.heartRateBPM : nil)
+        let estimate = store.engine.estimateLiveGain(
+            activity: activity,
+            durationSeconds: workoutManager.elapsedSeconds,
+            activeCalories: workoutManager.activeCalories,
+            averageHeartRate: avgHR,
+            state: store.playerState
+        )
+        let window = store.playerState.window(for: stat)
+        let crossesTick = window.map { ($0.sessionProgress + estimate.estimatedRingDelta) + 1e-4 >= ($0.targetTickProgress - $0.lockedStartProgress) } ?? true
+
+        return VStack(spacing: 10) {
+            if stat.hasWorkoutWindow && !crossesTick {
+                Text("Finish the session to lock in your gains.")
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(OverloadTheme.warning)
+                    .multilineTextAlignment(.center)
+            }
 
             Button {
                 workoutManager.togglePause()
             } label: {
                 Label(
-                    workoutManager.phase == .paused ? "RESUME" : "PAUSE",
+                    workoutManager.phase == .paused ? "Resume" : "Pause",
                     systemImage: workoutManager.phase == .paused ? "play.fill" : "pause.fill"
                 )
-                .font(.system(.caption, design: .rounded, weight: .heavy))
+                .font(.system(.caption, weight: .semibold))
                 .frame(maxWidth: .infinity)
             }
             .buttonStyle(.borderedProminent)
-            .tint(OverloadTheme.strength)
+            .tint(OverloadTheme.warning)
             .foregroundStyle(Color.black)
 
             Button {
@@ -133,6 +148,12 @@ struct LiveWorkoutView: View {
                 isEnding = true
                 Task {
                     if let record = await workoutManager.endWorkout() {
+                        if record.activity == .meditation {
+                            await store.healthKit.saveMindfulSession(
+                                startedAt: record.startedAt,
+                                endedAt: record.endedAt
+                            )
+                        }
                         let summary = store.recordCompletedWorkout(record)
                         onFinish(summary)
                     } else {
@@ -141,12 +162,12 @@ struct LiveWorkoutView: View {
                     isEnding = false
                 }
             } label: {
-                Label(isEnding ? "SAVING..." : "END & CLAIM XP", systemImage: "checkmark.circle.fill")
-                    .font(.system(.caption, design: .rounded, weight: .heavy))
+                Label(isEnding ? "Saving..." : (crossesTick ? "End & Lock In" : "End Session"), systemImage: "checkmark.circle.fill")
+                    .font(.system(.caption, weight: .semibold))
                     .frame(maxWidth: .infinity)
             }
             .buttonStyle(.borderedProminent)
-            .tint(OverloadTheme.windowOpen)
+            .tint(OverloadTheme.cardio)
             .foregroundStyle(Color.black)
             .disabled(isEnding)
 
@@ -156,8 +177,8 @@ struct LiveWorkoutView: View {
                     onDiscard()
                 }
             } label: {
-                Text("DISCARD")
-                    .font(.system(.caption2, design: .rounded, weight: .bold))
+                Text("Discard")
+                    .font(.caption2)
             }
             .disabled(isEnding)
         }
@@ -171,21 +192,16 @@ struct LiveWorkoutView: View {
                     .font(.system(size: 10))
                     .foregroundStyle(tint)
                 Text(unit)
-                    .font(.system(size: 8, weight: .bold, design: .rounded))
-                    .foregroundStyle(OverloadTheme.textSecondary)
+                    .font(.system(size: 8, weight: .semibold))
+                    .foregroundStyle(OverloadTheme.textMuted)
             }
             Text(value)
-                .font(.system(.body, design: .monospaced, weight: .heavy))
+                .font(.system(.body, design: .rounded, weight: .bold))
                 .foregroundStyle(OverloadTheme.textPrimary)
                 .monospacedDigit()
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(7)
         .background(OverloadTheme.surface, in: RoundedRectangle(cornerRadius: 10))
-    }
-
-    private func projectedProgress(for stat: Stat, window: WorkoutWindow?, added: Double) -> Double {
-        guard let goal = window?.goal(for: stat) else { return 0 }
-        return min((goal.currentPoints + added) / max(goal.targetPoints, 1), 1.0)
     }
 }

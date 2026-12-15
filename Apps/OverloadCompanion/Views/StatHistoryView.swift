@@ -9,7 +9,7 @@ struct StatHistoryView: View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 16) {
-                    xpBreakdownChartCard
+                    statProgressChartCard
 
                     windowHistoryCard
 
@@ -19,182 +19,176 @@ struct StatHistoryView: View {
                 .padding(.vertical, 12)
             }
             .background(OverloadTheme.background)
-            .navigationTitle("Stat History")
+            .navigationTitle("History")
         }
     }
 
-    // MARK: - Chart
-
-    private struct StatBarPoint: Identifiable {
+    private struct StatLevelPoint: Identifiable {
         let id: String
         let stat: Stat
-        let totalXP: Double
+        let totalLevels: Double
     }
 
-    private var xpBreakdownChartCard: some View {
+    private var statProgressChartCard: some View {
         let state = store.playerState
         let points = Stat.allCases.map { stat in
-            StatBarPoint(
+            let p = state.progress(for: stat)
+            return StatLevelPoint(
                 id: stat.rawValue,
                 stat: stat,
-                totalXP: state.progress(for: stat).totalXP
+                totalLevels: Double(p.level - 1) + p.lockedLevelProgress
             )
         }
 
         return VStack(alignment: .leading, spacing: 12) {
-            Text("ATTRIBUTE XP DISTRIBUTION")
-                .font(.system(size: 11, weight: .black, design: .rounded))
+            Text("Stat Progression (Levels Earned)")
+                .font(.subheadline.weight(.semibold))
                 .foregroundStyle(OverloadTheme.textSecondary)
 
             Chart(points) { point in
                 BarMark(
                     x: .value("Stat", point.stat.displayName),
-                    y: .value("XP", point.totalXP)
+                    y: .value("Progress", max(0.05, point.totalLevels))
                 )
                 .foregroundStyle(OverloadTheme.color(for: point.stat))
                 .cornerRadius(8)
                 .annotation(position: .top) {
-                    Text("\(Int(point.totalXP))")
-                        .font(.system(size: 11, weight: .bold, design: .monospaced))
+                    let p = state.progress(for: point.stat)
+                    Text("L\(p.level) · \(Int((p.lockedLevelProgress * 100).rounded()))%")
+                        .font(.system(size: 10, weight: .semibold, design: .rounded))
                         .foregroundStyle(OverloadTheme.color(for: point.stat))
+                        .monospacedDigit()
                 }
             }
+            .chartYScale(domain: 0...Double(store.engine.config.defaultMaxStatLevel))
             .frame(height: 170)
-            .chartYAxis {
-                AxisMarks(position: .leading)
-            }
         }
         .padding(16)
-        .background(OverloadTheme.surface, in: RoundedRectangle(cornerRadius: 18))
+        .background(OverloadTheme.surface, in: RoundedRectangle(cornerRadius: 16))
         .overlay(
-            RoundedRectangle(cornerRadius: 18)
+            RoundedRectangle(cornerRadius: 16)
                 .strokeBorder(OverloadTheme.border, lineWidth: 1)
         )
     }
-
-    // MARK: - Window History
 
     private var windowHistoryCard: some View {
         let history = store.playerState.windowHistory.reversed()
 
         return VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text("RECENT WORKOUT WINDOWS")
-                    .font(.system(size: 11, weight: .black, design: .rounded))
+                Text("Workout Windows")
+                    .font(.subheadline.weight(.semibold))
                     .foregroundStyle(OverloadTheme.textSecondary)
                 Spacer()
-                Text("BEST STREAK \(store.playerState.streak.longestWindowStreak)")
-                    .font(.system(size: 10, weight: .bold, design: .monospaced))
-                    .foregroundStyle(OverloadTheme.strength)
+                Text("Best streak \(store.playerState.streak.longestWindowStreak)")
+                    .font(.system(.caption, design: .rounded, weight: .semibold))
+                    .foregroundStyle(OverloadTheme.warning)
             }
 
             if history.isEmpty {
-                Text("Complete your first workout window to start building window history.")
+                Text("Cross your first white tick to start tracking completed workout windows.")
                     .font(.caption)
                     .foregroundStyle(OverloadTheme.textMuted)
-                    .padding(.vertical, 8)
+                    .padding(.vertical, 6)
             } else {
-                ForEach(Array(history.prefix(8))) { entry in
+                ForEach(Array(history.prefix(10))) { entry in
                     let cleared = entry.finalState == .completed
-                    let tint = cleared ? OverloadTheme.windowOpen : OverloadTheme.missedTint
+                    let tint = cleared ? OverloadTheme.color(for: entry.stat) : OverloadTheme.decay
                     HStack {
-                        Image(systemName: cleared ? "checkmark.circle.fill" : "xmark.circle.fill")
+                        Image(systemName: cleared ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
                             .foregroundStyle(tint)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("WINDOW #\(entry.index)")
-                                .font(.system(.caption, design: .rounded, weight: .bold))
+                            Text("\(entry.stat.cardTitle) #\(entry.index)")
+                                .font(.footnote.weight(.semibold))
                                 .foregroundStyle(OverloadTheme.textPrimary)
                             Text(entry.closedAt.formatted(date: .abbreviated, time: .shortened))
                                 .font(.caption2)
-                                .foregroundStyle(OverloadTheme.textSecondary)
+                                .foregroundStyle(OverloadTheme.textMuted)
                         }
                         Spacer()
-                        Text("\(entry.filledRings)/\(entry.totalRings) RINGS")
-                            .font(.system(size: 11, weight: .heavy, design: .monospaced))
+                        Text(entry.lostLevel ? "Lost level" : (cleared ? "Locked in" : "Missed"))
+                            .font(.system(size: 11, weight: .semibold, design: .rounded))
                             .foregroundStyle(tint)
                             .padding(.horizontal, 8)
-                            .padding(.vertical, 4)
+                            .padding(.vertical, 3)
                             .background(tint.opacity(0.15), in: Capsule())
                     }
-                    .padding(.vertical, 4)
+                    .padding(.vertical, 3)
                 }
             }
         }
         .padding(16)
-        .background(OverloadTheme.surface, in: RoundedRectangle(cornerRadius: 18))
+        .background(OverloadTheme.surface, in: RoundedRectangle(cornerRadius: 16))
         .overlay(
-            RoundedRectangle(cornerRadius: 18)
+            RoundedRectangle(cornerRadius: 16)
                 .strokeBorder(OverloadTheme.border, lineWidth: 1)
         )
     }
 
-    // MARK: - Workout Log
-
     private var workoutLogCard: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("SESSION LOG")
-                .font(.system(size: 11, weight: .black, design: .rounded))
+            Text("Session Log")
+                .font(.subheadline.weight(.semibold))
                 .foregroundStyle(OverloadTheme.textSecondary)
 
             if store.recentWorkouts.isEmpty {
-                Text("No workouts logged yet. Start a session on Apple Watch or backfill from Apple Health.")
+                Text("No sessions logged yet. Start a workout on Apple Watch or backfill from Apple Health.")
                     .font(.caption)
                     .foregroundStyle(OverloadTheme.textMuted)
-                    .padding(.vertical, 8)
+                    .padding(.vertical, 6)
             } else {
                 ForEach(store.recentWorkouts, id: \.workoutID) { workout in
-                    let activity = workout.activity
-                    let accent = OverloadTheme.color(for: store.engine.config.profile(for: activity).primaryStat)
+                    let accent = OverloadTheme.color(for: workout.primaryStat)
 
                     HStack(spacing: 12) {
                         ZStack {
                             Circle()
                                 .fill(accent.opacity(0.18))
-                                .frame(width: 38, height: 38)
-                            Image(systemName: activity.symbolName)
+                                .frame(width: 36, height: 36)
+                            Image(systemName: workout.activity.symbolName)
                                 .foregroundStyle(accent)
                         }
 
-                        VStack(alignment: .leading, spacing: 3) {
+                        VStack(alignment: .leading, spacing: 2) {
                             HStack(spacing: 6) {
-                                Text(activity.displayName.uppercased())
-                                    .font(.system(.caption, design: .rounded, weight: .heavy))
+                                Text(workout.activity.displayName)
+                                    .font(.footnote.weight(.semibold))
                                     .foregroundStyle(OverloadTheme.textPrimary)
 
-                                if workout.isBackfilled {
-                                    tag("HEALTHKIT", color: OverloadTheme.endurance)
-                                } else if workout.wasInsideActiveWindow {
-                                    tag("WINDOW", color: OverloadTheme.windowOpen)
+                                if workout.windowLockedIn {
+                                    pill("LOCKED", color: OverloadTheme.ringLockedWhite)
+                                } else if workout.isBackfilled {
+                                    pill("HEALTHKIT", color: OverloadTheme.cardio)
                                 }
                             }
 
-                            Text("\(CountdownFormatter.short(seconds: workout.durationSeconds)) · \(Int(workout.activeCalories)) kcal · \(workout.endedAt.formatted(date: .abbreviated, time: .shortened))")
+                            Text("\(CountdownFormatter.short(seconds: workout.durationSeconds)) · \(workout.endedAt.formatted(date: .abbreviated, time: .shortened))")
                                 .font(.caption2)
-                                .foregroundStyle(OverloadTheme.textSecondary)
+                                .foregroundStyle(OverloadTheme.textMuted)
                         }
 
                         Spacer()
 
-                        Text("+\(Int(workout.totalXPGained)) XP")
-                            .font(.system(.caption, design: .monospaced, weight: .black))
-                            .foregroundStyle(OverloadTheme.windowOpen)
+                        Text("+\(Int((workout.ringProgressDelta * 100).rounded()))%")
+                            .font(.system(.footnote, design: .rounded, weight: .bold))
+                            .foregroundStyle(accent)
                             .monospacedDigit()
                     }
-                    .padding(.vertical, 4)
+                    .padding(.vertical, 3)
                 }
             }
         }
         .padding(16)
-        .background(OverloadTheme.surface, in: RoundedRectangle(cornerRadius: 18))
+        .background(OverloadTheme.surface, in: RoundedRectangle(cornerRadius: 16))
         .overlay(
-            RoundedRectangle(cornerRadius: 18)
+            RoundedRectangle(cornerRadius: 16)
                 .strokeBorder(OverloadTheme.border, lineWidth: 1)
         )
     }
 
-    private func tag(_ text: String, color: Color) -> some View {
+    private func pill(_ text: String, color: Color) -> some View {
         Text(text)
-            .font(.system(size: 8, weight: .black, design: .monospaced))
+            .font(.system(size: 8, weight: .bold, design: .rounded))
             .foregroundStyle(color)
             .padding(.horizontal, 5)
             .padding(.vertical, 2)

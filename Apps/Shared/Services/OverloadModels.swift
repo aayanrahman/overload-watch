@@ -3,7 +3,7 @@ import OverloadCore
 import SwiftData
 
 /// Persisted singleton player profile storing the authoritative encoded `PlayerState`
-/// alongside indexed summary fields for fast querying.
+/// alongside indexed summary fields.
 @Model
 public final class PersistedProfile {
     @Attribute(.unique) public var key: String
@@ -27,53 +27,53 @@ public final class PersistedProfile {
     }
 }
 
-/// Persisted individual workout entry for stat history charts and session logs.
+/// Persisted workout session entry for stat history charts and session logs.
 @Model
 public final class PersistedWorkout {
     @Attribute(.unique) public var workoutID: UUID
     public var healthKitUUID: UUID?
     public var activityRaw: String
+    public var primaryStatRaw: String
     public var startedAt: Date
     public var endedAt: Date
     public var activeCalories: Double
     public var distanceMeters: Double
     public var averageHeartRate: Double?
+    public var ringProgressDelta: Double
     public var totalXPGained: Double
-    public var cardioXP: Double
-    public var enduranceXP: Double
-    public var strengthXP: Double
-    public var wasInsideActiveWindow: Bool
+    public var overloadMultiplier: Double
+    public var windowLockedIn: Bool
     public var isBackfilled: Bool
 
     public init(
         workoutID: UUID,
         healthKitUUID: UUID? = nil,
         activityRaw: String,
+        primaryStatRaw: String,
         startedAt: Date,
         endedAt: Date,
         activeCalories: Double,
         distanceMeters: Double,
         averageHeartRate: Double? = nil,
+        ringProgressDelta: Double,
         totalXPGained: Double,
-        cardioXP: Double,
-        enduranceXP: Double,
-        strengthXP: Double,
-        wasInsideActiveWindow: Bool,
+        overloadMultiplier: Double,
+        windowLockedIn: Bool,
         isBackfilled: Bool
     ) {
         self.workoutID = workoutID
         self.healthKitUUID = healthKitUUID
         self.activityRaw = activityRaw
+        self.primaryStatRaw = primaryStatRaw
         self.startedAt = startedAt
         self.endedAt = endedAt
         self.activeCalories = activeCalories
         self.distanceMeters = distanceMeters
         self.averageHeartRate = averageHeartRate
+        self.ringProgressDelta = ringProgressDelta
         self.totalXPGained = totalXPGained
-        self.cardioXP = cardioXP
-        self.enduranceXP = enduranceXP
-        self.strengthXP = strengthXP
-        self.wasInsideActiveWindow = wasInsideActiveWindow
+        self.overloadMultiplier = overloadMultiplier
+        self.windowLockedIn = windowLockedIn
         self.isBackfilled = isBackfilled
     }
 
@@ -81,27 +81,17 @@ public final class PersistedWorkout {
         ActivityType(rawValue: activityRaw) ?? .running
     }
 
-    public var durationSeconds: TimeInterval {
-        max(0, endedAt.timeIntervalSince(startedAt))
+    public var primaryStat: Stat {
+        Stat(rawValue: primaryStatRaw) ?? activity.primaryStat
     }
 
-    public func toWorkoutRecord() -> WorkoutRecord {
-        WorkoutRecord(
-            id: workoutID,
-            healthKitUUID: healthKitUUID,
-            activity: activity,
-            startedAt: startedAt,
-            endedAt: endedAt,
-            activeCalories: activeCalories,
-            distanceMeters: distanceMeters,
-            averageHeartRate: averageHeartRate,
-            isBackfilled: isBackfilled
-        )
+    public var durationSeconds: TimeInterval {
+        max(0, endedAt.timeIntervalSince(startedAt))
     }
 }
 
 /// Builds a SwiftData `ModelContainer`, using the App Group container when provisioned
-/// and gracefully falling back to the local app sandbox (e.g. Free Apple ID signing).
+/// and falling back cleanly to the local sandbox (e.g. Free Apple ID signing).
 public enum OverloadContainerFactory {
     public static let schema = Schema([
         PersistedProfile.self,

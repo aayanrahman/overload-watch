@@ -1,30 +1,34 @@
 import OverloadCore
 import SwiftUI
 
-/// Activity launcher allowing players to pick a gamified training task on Apple Watch.
+/// Activity launcher for live watchOS workouts (Cardio, Strength, and Focus).
 struct ActivityPickerView: View {
-    let isWindowActive: Bool
-    let config: OverloadConfig
+    let statFilter: Stat?
+    let state: PlayerState
     let onSelect: (ActivityType) -> Void
+
+    private var activities: [ActivityType] {
+        if let statFilter {
+            return ActivityType.activities(for: statFilter)
+        }
+        return ActivityType.allCases
+    }
 
     var body: some View {
         ScrollView {
             VStack(spacing: 8) {
-                HStack {
-                    Text("SELECT ACTIVITY")
-                        .font(.system(size: 11, weight: .black, design: .rounded))
-                        .foregroundStyle(OverloadTheme.textPrimary)
-                    Spacer()
-                    Text(isWindowActive ? "1.5x WINDOW" : "0.6x COOLDOWN")
-                        .font(.system(size: 9, weight: .heavy, design: .monospaced))
-                        .foregroundStyle(isWindowActive ? OverloadTheme.windowOpen : OverloadTheme.cooldownTint)
-                }
-                .padding(.horizontal, 4)
+                Text(statFilter?.cardTitle ?? "Start Session")
+                    .font(.system(.caption, weight: .semibold))
+                    .foregroundStyle(OverloadTheme.textSecondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 4)
 
-                ForEach(ActivityType.allCases) { activity in
-                    let profile = config.profile(for: activity)
-                    let primary = profile.primaryStat
-                    let accent = OverloadTheme.color(for: primary)
+                ForEach(activities) { activity in
+                    let stat = activity.primaryStat
+                    let accent = OverloadTheme.color(for: stat)
+                    let window = state.window(for: stat)
+                    let isResting = window?.state.showsLockedWhiteRing == true
+                    let isCapped = window?.cappedActivities.contains(activity) == true
 
                     Button {
                         WatchHaptics.tap()
@@ -33,24 +37,30 @@ struct ActivityPickerView: View {
                         HStack(spacing: 10) {
                             ZStack {
                                 Circle()
-                                    .fill(accent.opacity(0.2))
+                                    .fill(accent.opacity(0.18))
                                     .frame(width: 34, height: 34)
-                                Image(systemName: activity.symbolName)
-                                    .font(.system(size: 15, weight: .bold))
-                                    .foregroundStyle(accent)
+                                Image(systemName: (isResting || isCapped) ? "lock.fill" : activity.symbolName)
+                                    .font(.system(size: 14, weight: .semibold))
+                                    .foregroundStyle((isResting || isCapped) ? OverloadTheme.textMuted : accent)
                             }
 
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text(activity.displayName.uppercased())
-                                    .font(.system(.caption, design: .rounded, weight: .heavy))
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(activity.displayName)
+                                    .font(.system(.caption, weight: .semibold))
                                     .foregroundStyle(OverloadTheme.textPrimary)
 
-                                HStack(spacing: 4) {
-                                    ForEach(topStats(for: profile), id: \.0) { stat, weight in
-                                        Text("\(stat.shortName) \(Int((weight * 100).rounded()))%")
-                                            .font(.system(size: 8, weight: .bold, design: .monospaced))
-                                            .foregroundStyle(OverloadTheme.color(for: stat))
-                                    }
+                                if isResting {
+                                    Text("Resting — recover first")
+                                        .font(.system(size: 9))
+                                        .foregroundStyle(OverloadTheme.textMuted)
+                                } else if isCapped {
+                                    Text("Capped this window — switch")
+                                        .font(.system(size: 9))
+                                        .foregroundStyle(OverloadTheme.warning)
+                                } else {
+                                    Text(stat == .focus ? "Focus · Permanent" : "\(stat.displayName) window")
+                                        .font(.system(size: 9))
+                                        .foregroundStyle(accent)
                                 }
                             }
 
@@ -58,23 +68,15 @@ struct ActivityPickerView: View {
                         }
                         .padding(8)
                         .background(OverloadTheme.surface, in: RoundedRectangle(cornerRadius: 12))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 12)
-                                .strokeBorder(accent.opacity(0.25), lineWidth: 1)
-                        )
+                        .opacity((isResting || isCapped) ? 0.55 : 1.0)
                     }
                     .buttonStyle(.plain)
+                    .disabled(isResting || isCapped)
                 }
             }
             .padding(.horizontal, 6)
             .padding(.bottom, 12)
         }
         .background(OverloadTheme.background)
-    }
-
-    private func topStats(for profile: ActivityProfile) -> [(Stat, Double)] {
-        profile.normalizedWeights
-            .filter { $0.value >= 0.15 }
-            .sorted { $0.value > $1.value }
     }
 }

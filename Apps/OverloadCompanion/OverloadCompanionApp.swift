@@ -19,7 +19,7 @@ struct OverloadCompanionApp: App {
         WindowGroup {
             CompanionRootView(store: store)
                 .preferredColorScheme(.dark)
-                .tint(OverloadTheme.windowOpen)
+                .tint(OverloadTheme.cardio)
                 .onChange(of: scenePhase) { _, newPhase in
                     if newPhase == .active {
                         store.refreshState(at: .now)

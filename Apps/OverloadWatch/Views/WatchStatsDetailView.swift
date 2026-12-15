@@ -1,114 +1,177 @@
 import OverloadCore
 import SwiftUI
 
-/// Detailed Watch view for stat overload factors, HealthKit backfill, and simulator testing tools.
+/// Per-stat watchOS detail view with live ring, workout window guidance, HealthKit backfill,
+/// optional recovery shortcut, Rest Freeze toggle, and simulator tools.
 struct WatchStatsDetailView: View {
+    let stat: Stat
     @Bindable var store: OverloadStore
-    let onSimulatedSummary: (WorkoutRewardSummary) -> Void
+    let onStartLiveActivity: (ActivityType) -> Void
+    let onOpenStrengthLogger: () -> Void
+    let onSummary: (WorkoutRewardSummary) -> Void
 
     var body: some View {
         let state = store.playerState
+        let progress = state.progress(for: stat)
+        let window = state.window(for: stat)
+        let accent = OverloadTheme.color(for: stat)
+        let isResting = window?.state.showsLockedWhiteRing == true
 
         ScrollView {
-            VStack(alignment: .leading, spacing: 10) {
-                // Rank & Player Level Card
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack {
-                        Image(systemName: state.playerRank.badgeSymbol)
-                            .foregroundStyle(OverloadTheme.rankAccent)
-                        Text(state.playerRank.title.uppercased())
-                            .font(.system(.caption, design: .rounded, weight: .black))
-                            .foregroundStyle(OverloadTheme.textPrimary)
-                        Spacer()
-                        Text("LV \(state.playerLevel)")
-                            .font(.system(.caption, design: .monospaced, weight: .heavy))
-                            .foregroundStyle(OverloadTheme.rankAccent)
-                    }
+            VStack(spacing: 10) {
+                OverloadRingView(
+                    stat: stat,
+                    progress: progress,
+                    window: window,
+                    diameter: 76
+                )
 
-                    ProgressView(value: state.playerLevelProgress)
-                        .tint(OverloadTheme.rankAccent)
-
-                    Text("\(Int(state.xpIntoPlayerLevel)) / \(Int(state.xpForNextPlayerLevel)) XP")
-                        .font(.system(size: 10, weight: .medium, design: .monospaced))
+                VStack(spacing: 2) {
+                    Text(stat.cardTitle)
+                        .font(.system(.headline, weight: .semibold))
+                        .foregroundStyle(accent)
+                    Text("\(progress.levelLabel) · \(Int((progress.lockedLevelProgress * 100).rounded()))%")
+                        .font(.system(.caption2, design: .rounded))
                         .foregroundStyle(OverloadTheme.textSecondary)
+                        .monospacedDigit()
                 }
-                .padding(10)
-                .background(OverloadTheme.surface, in: RoundedRectangle(cornerRadius: 12))
 
-                // Detailed Stat Bars with Overload Multiplier
-                VStack(spacing: 10) {
-                    ForEach(Stat.allCases) { stat in
-                        StatBarView(
-                            stat: stat,
-                            progress: state.progress(for: stat),
-                            compact: false
-                        )
+                if stat.hasWorkoutWindow, let window {
+                    WorkoutWindowSubCardView(
+                        stat: stat,
+                        window: window,
+                        now: .now,
+                        closingWarningSeconds: store.engine.config.windowSchedule.closingWarningSeconds,
+                        compact: true
+                    )
+                } else {
+                    Text("Focus gains are permanent with no window or cooldown.")
+                        .font(.system(size: 10))
+                        .foregroundStyle(OverloadTheme.textSecondary)
+                        .multilineTextAlignment(.center)
+                        .padding(8)
+                        .background(OverloadTheme.focusWash, in: RoundedRectangle(cornerRadius: 10))
+                }
+
+                // Primary action buttons
+                if !isResting {
+                    if stat == .strength {
+                        Button {
+                            WatchHaptics.tap()
+                            onOpenStrengthLogger()
+                        } label: {
+                            Label("Log Strength Sets", systemImage: "dumbbell.fill")
+                                .font(.system(.caption, weight: .semibold))
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(accent)
+                        .foregroundStyle(Color.black)
+
+                        Button {
+                            onStartLiveActivity(.strengthTraining)
+                        } label: {
+                            Label("Live Watch Session", systemImage: "heart.fill")
+                                .font(.system(.caption2, weight: .semibold))
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.bordered)
+                    } else if stat == .cardio {
+                        ForEach(ActivityType.activities(for: .cardio)) { activity in
+                            let capped = window?.cappedActivities.contains(activity) == true
+                            Button {
+                                onStartLiveActivity(activity)
+                            } label: {
+                                HStack {
+                                    Image(systemName: capped ? "lock.fill" : activity.symbolName)
+                                        .foregroundStyle(capped ? OverloadTheme.textMuted : accent)
+                                    Text(activity.displayName)
+                                        .font(.system(.caption2, weight: .semibold))
+                                    Spacer()
+                                }
+                            }
+                            .buttonStyle(.bordered)
+                            .disabled(capped)
+                        }
+                    } else {
+                        ForEach(ActivityType.activities(for: .focus)) { activity in
+                            Button {
+                                onStartLiveActivity(activity)
+                            } label: {
+                                HStack {
+                                    Image(systemName: activity.symbolName)
+                                        .foregroundStyle(accent)
+                                    Text(activity.displayName)
+                                        .font(.system(.caption2, weight: .semibold))
+                                    Spacer()
+                                }
+                            }
+                            .buttonStyle(.bordered)
+                        }
                     }
+                } else if window?.proteinRecoveryApplied == false {
+                    Button {
+                        WatchHaptics.ringClosed()
+                        _ = store.applyRecoveryShortcut(for: stat)
+                    } label: {
+                        Label("Log Recovery Protein", systemImage: "bolt.heart.fill")
+                            .font(.system(.caption2, weight: .semibold))
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(accent)
+                    .foregroundStyle(Color.black)
                 }
-                .padding(10)
-                .background(OverloadTheme.surface, in: RoundedRectangle(cornerRadius: 12))
 
-                // HealthKit Backfill
+                // HealthKit Backfill & Simulator helpers
+                Divider()
+                    .overlay(OverloadTheme.border)
+
                 Button {
                     Task {
                         await store.backfillFromHealthKit(days: 30)
                     }
                 } label: {
-                    HStack {
-                        if store.isSyncingHealthKit {
-                            ProgressView()
-                        } else {
-                            Image(systemName: "arrow.triangle.2.circlepath")
-                        }
-                        Text(store.isSyncingHealthKit ? "SYNCING..." : "BACKFILL HEALTHKIT")
-                            .font(.system(size: 10, weight: .black, design: .rounded))
-                    }
+                    Label(
+                        store.isSyncingHealthKit ? "Syncing..." : "Backfill HealthKit",
+                        systemImage: "arrow.triangle.2.circlepath"
+                    )
+                    .font(.system(.caption2, weight: .semibold))
                     .frame(maxWidth: .infinity)
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(OverloadTheme.endurance)
-                .foregroundStyle(Color.black)
+                .buttonStyle(.bordered)
                 .disabled(store.isSyncingHealthKit)
 
-                if let status = store.lastStatusMessage {
-                    Text(status)
-                        .font(.system(size: 10, weight: .medium, design: .rounded))
-                        .foregroundStyle(OverloadTheme.textSecondary)
-                        .padding(.horizontal, 4)
-                }
-
-                // Simulator / Quick-Test Section
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("SIMULATOR TOOLS")
-                        .font(.system(size: 9, weight: .black, design: .rounded))
-                        .foregroundStyle(OverloadTheme.textMuted)
-
-                    Button {
-                        let summary = store.logSimulatedWorkout(activity: .boxing, durationMinutes: 25)
-                        onSimulatedSummary(summary)
-                    } label: {
-                        Text("LOG 25M BOXING")
-                            .font(.system(size: 10, weight: .bold, design: .rounded))
-                            .frame(maxWidth: .infinity)
+                Button {
+                    let sampleActivity: ActivityType = switch stat {
+                    case .strength: .strengthTraining
+                    case .cardio: .running
+                    case .focus: .meditation
                     }
-                    .buttonStyle(.bordered)
+                    let summary = store.logSimulatedWorkout(activity: sampleActivity, durationMinutes: stat == .focus ? 10 : 26)
+                    onSummary(summary)
+                } label: {
+                    Text("Simulate Session")
+                        .font(.system(size: 10, weight: .semibold))
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered)
 
+                if stat.hasWorkoutWindow && isResting {
                     Button {
-                        store.debugSkipCooldownToNextWindow()
+                        store.debugAdvanceCooldown(for: stat)
                     } label: {
-                        Text("SKIP TO NEXT WINDOW")
-                            .font(.system(size: 10, weight: .bold, design: .rounded))
+                        Text("Skip Cooldown (Sim)")
+                            .font(.system(size: 10, weight: .semibold))
                             .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.bordered)
                 }
-                .padding(10)
-                .background(OverloadTheme.surface, in: RoundedRectangle(cornerRadius: 12))
             }
             .padding(.horizontal, 6)
             .padding(.bottom, 12)
         }
         .background(OverloadTheme.background)
-        .navigationTitle("Stats")
+        .navigationTitle(stat.displayName)
     }
 }

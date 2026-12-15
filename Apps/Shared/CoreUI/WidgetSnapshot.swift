@@ -1,164 +1,221 @@
 import Foundation
 import OverloadCore
 
-/// Compact, Codable snapshot shared between the Watch app and WidgetKit complications via App Group UserDefaults.
+/// Compact Codable snapshot shared between the Watch app and WidgetKit complications via App Group UserDefaults.
 public struct WidgetSnapshot: Codable, Sendable, Equatable {
-    public struct RingEntry: Codable, Sendable, Equatable {
+    public struct StatSnapshot: Codable, Sendable, Equatable, Identifiable {
+        public var id: String { stat.rawValue }
         public let stat: Stat
-        public let progress: Double
-        public let currentPoints: Double
-        public let targetPoints: Double
-        public let isFilled: Bool
+        public let level: Int
+        public let maxLevel: Int
+        public let lockedLevelProgress: Double
+        public let windowState: WindowState?
+        public let lockedStartProgress: Double
+        public let targetTickProgress: Double
+        public let sessionProgress: Double
+        public let windowOpenedAt: Date?
+        public let windowExpiresAt: Date?
+        public let cooldownEndsAt: Date?
+        public let showCountdownBar: Bool
 
         public init(
             stat: Stat,
-            progress: Double,
-            currentPoints: Double,
-            targetPoints: Double,
-            isFilled: Bool
+            level: Int,
+            maxLevel: Int,
+            lockedLevelProgress: Double,
+            windowState: WindowState?,
+            lockedStartProgress: Double,
+            targetTickProgress: Double,
+            sessionProgress: Double,
+            windowOpenedAt: Date?,
+            windowExpiresAt: Date?,
+            cooldownEndsAt: Date?,
+            showCountdownBar: Bool
         ) {
             self.stat = stat
-            self.progress = progress
-            self.currentPoints = currentPoints
-            self.targetPoints = targetPoints
-            self.isFilled = isFilled
+            self.level = level
+            self.maxLevel = maxLevel
+            self.lockedLevelProgress = lockedLevelProgress
+            self.windowState = windowState
+            self.lockedStartProgress = lockedStartProgress
+            self.targetTickProgress = targetTickProgress
+            self.sessionProgress = sessionProgress
+            self.windowOpenedAt = windowOpenedAt
+            self.windowExpiresAt = windowExpiresAt
+            self.cooldownEndsAt = cooldownEndsAt
+            self.showCountdownBar = showCountdownBar
+        }
+
+        public func effectiveState(at date: Date) -> WindowState? {
+            guard stat.hasWorkoutWindow, let windowState else { return nil }
+            switch windowState {
+            case .open, .inProgress:
+                if let expires = windowExpiresAt, date >= expires { return .missed }
+                return windowState
+            case .completed, .cooldown, .missed:
+                if let end = cooldownEndsAt, date >= end { return .open }
+                return windowState
+            }
+        }
+
+        public func earnedProgress(at date: Date) -> Double {
+            guard let effective = effectiveState(at: date) else {
+                return lockedLevelProgress
+            }
+            if effective.showsLockedWhiteRing {
+                return lockedLevelProgress > 0.001 ? lockedLevelProgress : 1.0
+            }
+            if effective.isActiveForTraining {
+                return min(1.0, lockedStartProgress + sessionProgress)
+            }
+            return lockedLevelProgress
+        }
+
+        public func openTimeFraction(at date: Date) -> Double {
+            guard let opened = windowOpenedAt, let expires = windowExpiresAt else { return 0 }
+            let total = max(1, expires.timeIntervalSince(opened))
+            let remaining = max(0, expires.timeIntervalSince(date))
+            return min(max(remaining / total, 0), 1.0)
         }
     }
 
     public let playerLevel: Int
     public let rankTitle: String
-    public let rankSymbol: String
-    public let playerLevelProgress: Double
+    public let readiness: ReadinessStatus
     public let currentWindowStreak: Int
-    public let windowIndex: Int
-    public let windowState: WindowState
-    public let windowOpenedAt: Date
-    public let windowExpiresAt: Date
-    public let cooldownEndsAt: Date
-    public let rings: [RingEntry]
+    public let stats: [StatSnapshot]
     public let updatedAt: Date
 
     public init(
         playerLevel: Int,
         rankTitle: String,
-        rankSymbol: String,
-        playerLevelProgress: Double,
+        readiness: ReadinessStatus,
         currentWindowStreak: Int,
-        windowIndex: Int,
-        windowState: WindowState,
-        windowOpenedAt: Date,
-        windowExpiresAt: Date,
-        cooldownEndsAt: Date,
-        rings: [RingEntry],
+        stats: [StatSnapshot],
         updatedAt: Date = .now
     ) {
         self.playerLevel = playerLevel
         self.rankTitle = rankTitle
-        self.rankSymbol = rankSymbol
-        self.playerLevelProgress = playerLevelProgress
+        self.readiness = readiness
         self.currentWindowStreak = currentWindowStreak
-        self.windowIndex = windowIndex
-        self.windowState = windowState
-        self.windowOpenedAt = windowOpenedAt
-        self.windowExpiresAt = windowExpiresAt
-        self.cooldownEndsAt = cooldownEndsAt
-        self.rings = rings
+        self.stats = stats
         self.updatedAt = updatedAt
     }
 
-    public static func from(state: PlayerState, at now: Date = .now) -> WidgetSnapshot {
-        let window = state.currentWindow
-        let rings: [RingEntry] = Stat.allCases.map { stat in
-            if let goal = window?.goal(for: stat) {
-                return RingEntry(
-                    stat: stat,
-                    progress: goal.progress,
-                    currentPoints: goal.currentPoints,
-                    targetPoints: goal.targetPoints,
-                    isFilled: goal.isFilled
-                )
-            }
-            return RingEntry(stat: stat, progress: 0, currentPoints: 0, targetPoints: 100, isFilled: false)
+    public func statSnapshot(for stat: Stat) -> StatSnapshot {
+        stats.first(where: { $0.stat == stat }) ?? StatSnapshot(
+            stat: stat,
+            level: 1,
+            maxLevel: 4,
+            lockedLevelProgress: 0,
+            windowState: stat.hasWorkoutWindow ? .open : nil,
+            lockedStartProgress: 0,
+            targetTickProgress: 1.0 / 3.0,
+            sessionProgress: 0,
+            windowOpenedAt: nil,
+            windowExpiresAt: nil,
+            cooldownEndsAt: nil,
+            showCountdownBar: false
+        )
+    }
+
+    /// Returns the most urgent open window (Strength or Cardio) for rectangular/inline complications.
+    public func mostUrgentOpenWindow(at date: Date) -> StatSnapshot? {
+        stats
+            .filter { $0.stat.hasWorkoutWindow && ($0.effectiveState(at: date)?.isActiveForTraining == true) }
+            .sorted { ($0.windowExpiresAt ?? .distantFuture) < ($1.windowExpiresAt ?? .distantFuture) }
+            .first
+    }
+
+    public static func from(state: PlayerState, config: OverloadConfig = .default, at now: Date = .now) -> WidgetSnapshot {
+        let items: [StatSnapshot] = Stat.allCases.map { stat in
+            let prog = state.progress(for: stat)
+            let window = state.window(for: stat)
+            return StatSnapshot(
+                stat: stat,
+                level: prog.level,
+                maxLevel: prog.maxLevel,
+                lockedLevelProgress: prog.lockedLevelProgress,
+                windowState: window?.state,
+                lockedStartProgress: window?.lockedStartProgress ?? prog.lockedLevelProgress,
+                targetTickProgress: window?.targetTickProgress ?? min(1.0, prog.lockedLevelProgress + 1.0 / 3.0),
+                sessionProgress: window?.sessionProgress ?? 0,
+                windowOpenedAt: window?.openedAt,
+                windowExpiresAt: window?.expiresAt,
+                cooldownEndsAt: window?.cooldownEndsAt,
+                showCountdownBar: state.shouldShowWindowCountdownBar(for: stat)
+            )
         }
 
         return WidgetSnapshot(
             playerLevel: state.playerLevel,
             rankTitle: state.playerRank.title,
-            rankSymbol: state.playerRank.badgeSymbol,
-            playerLevelProgress: state.playerLevelProgress,
+            readiness: state.readiness(at: now, config: config),
             currentWindowStreak: state.streak.currentWindowStreak,
-            windowIndex: window?.index ?? 1,
-            windowState: window?.state ?? .open,
-            windowOpenedAt: window?.openedAt ?? now,
-            windowExpiresAt: window?.expiresAt ?? now.addingTimeInterval(4 * 3600),
-            cooldownEndsAt: window?.cooldownEndsAt ?? now.addingTimeInterval(8 * 3600),
-            rings: rings,
+            stats: items,
             updatedAt: now
         )
-    }
-
-    public var overallRingProgress: Double {
-        guard !rings.isEmpty else { return 0 }
-        return rings.map(\.progress).reduce(0, +) / Double(rings.count)
-    }
-
-    public var filledRingsCount: Int {
-        rings.filter(\.isFilled).count
-    }
-
-    public func progress(for stat: Stat) -> Double {
-        rings.first(where: { $0.stat == stat })?.progress ?? 0
-    }
-
-    /// Computes effective window state at a future widget timeline date.
-    public func effectiveState(at date: Date) -> WindowState {
-        switch windowState {
-        case .open, .inProgress:
-            if date >= cooldownEndsAt { return .open }
-            if date >= windowExpiresAt { return .missed }
-            return windowState
-        case .completed, .missed, .cooldown:
-            if date >= cooldownEndsAt { return .open }
-            return windowState
-        }
-    }
-
-    public func countdownTarget(at date: Date) -> Date {
-        let state = effectiveState(at: date)
-        switch state {
-        case .open, .inProgress:
-            return date < windowExpiresAt ? windowExpiresAt : date.addingTimeInterval(4 * 3600)
-        case .completed, .missed, .cooldown:
-            return cooldownEndsAt
-        }
     }
 
     public static var placeholder: WidgetSnapshot {
         let now = Date()
         return WidgetSnapshot(
-            playerLevel: 7,
+            playerLevel: 5,
             rankTitle: "Contender",
-            rankSymbol: "flame.fill",
-            playerLevelProgress: 0.64,
+            readiness: .ready,
             currentWindowStreak: 3,
-            windowIndex: 4,
-            windowState: .inProgress,
-            windowOpenedAt: now.addingTimeInterval(-3600),
-            windowExpiresAt: now.addingTimeInterval(3 * 3600),
-            cooldownEndsAt: now.addingTimeInterval(9 * 3600),
-            rings: [
-                RingEntry(stat: .cardio, progress: 1.0, currentPoints: 105, targetPoints: 100, isFilled: true),
-                RingEntry(stat: .endurance, progress: 0.68, currentPoints: 68, targetPoints: 100, isFilled: false),
-                RingEntry(stat: .strength, progress: 0.35, currentPoints: 35, targetPoints: 100, isFilled: false),
+            stats: [
+                StatSnapshot(
+                    stat: .strength,
+                    level: 3,
+                    maxLevel: 4,
+                    lockedLevelProgress: 0.333,
+                    windowState: .open,
+                    lockedStartProgress: 0.333,
+                    targetTickProgress: 0.667,
+                    sessionProgress: 0.11,
+                    windowOpenedAt: now.addingTimeInterval(-10 * 3600),
+                    windowExpiresAt: now.addingTimeInterval(38 * 3600),
+                    cooldownEndsAt: now.addingTimeInterval(62 * 3600),
+                    showCountdownBar: true
+                ),
+                StatSnapshot(
+                    stat: .cardio,
+                    level: 2,
+                    maxLevel: 4,
+                    lockedLevelProgress: 0.667,
+                    windowState: .cooldown,
+                    lockedStartProgress: 0.333,
+                    targetTickProgress: 0.667,
+                    sessionProgress: 0.333,
+                    windowOpenedAt: now.addingTimeInterval(-18 * 3600),
+                    windowExpiresAt: now.addingTimeInterval(30 * 3600),
+                    cooldownEndsAt: now.addingTimeInterval(14 * 3600),
+                    showCountdownBar: false
+                ),
+                StatSnapshot(
+                    stat: .focus,
+                    level: 2,
+                    maxLevel: 4,
+                    lockedLevelProgress: 0.45,
+                    windowState: nil,
+                    lockedStartProgress: 0,
+                    targetTickProgress: 0,
+                    sessionProgress: 0,
+                    windowOpenedAt: nil,
+                    windowExpiresAt: nil,
+                    cooldownEndsAt: nil,
+                    showCountdownBar: false
+                ),
             ],
             updatedAt: now
         )
     }
 }
 
-/// Reads and writes `WidgetSnapshot` to the shared App Group UserDefaults (with `.standard` fallback).
+/// Reads and writes `WidgetSnapshot` to shared App Group UserDefaults (with `.standard` fallback).
 public enum WidgetSnapshotStore {
-    private static let key = "overload.widget.snapshot.v1"
+    private static let key = "overload.widget.snapshot.v2"
 
     private static var defaults: UserDefaults {
         UserDefaults(suiteName: AppIdentifiers.appGroupID) ?? .standard

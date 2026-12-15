@@ -1,240 +1,160 @@
 import OverloadCore
 import SwiftUI
 
+/// Main iPhone companion dashboard matching the calm dark vertical card stack:
+/// Profile header -> Fitness section (Strength Workout, Cardio Workout, Focus) -> Recovery & HealthKit Sync.
 struct ProfileView: View {
     @Bindable var store: OverloadStore
+    @State private var selectedStatDetail: Stat?
 
     var body: some View {
         NavigationStack {
-            TimelineView(.periodic(from: .now, by: 1)) { context in
+            TimelineView(.periodic(from: .now, by: 30)) { context in
                 let now = context.date
                 let state = store.playerState
-                let window = state.currentWindow
+                let readiness = state.readiness(at: now, config: store.engine.config)
 
                 ScrollView {
-                    VStack(spacing: 16) {
-                        playerRankCard(state: state)
+                    VStack(alignment: .leading, spacing: 14) {
+                        profileHeader(state: state, readiness: readiness)
 
-                        workoutWindowCard(window: window, now: now)
+                        if let dropMsg = store.levelDropBannerMessage {
+                            levelDropBanner(dropMsg)
+                        }
 
-                        attributesCard(state: state)
+                        Text("Fitness")
+                            .font(.subheadline)
+                            .foregroundStyle(OverloadTheme.textMuted)
+                            .padding(.horizontal, 4)
 
-                        syncAndToolsCard
+                        // Strength Workout, Cardio Workout, Focus cards
+                        ForEach(Stat.allCases) { stat in
+                            Button {
+                                selectedStatDetail = stat
+                            } label: {
+                                StatDashboardCardView(
+                                    stat: stat,
+                                    progress: state.progress(for: stat),
+                                    window: state.window(for: stat),
+                                    showWindowCountdown: state.shouldShowWindowCountdownBar(for: stat),
+                                    now: now,
+                                    closingWarningSeconds: store.engine.config.windowSchedule.closingWarningSeconds,
+                                    compact: false
+                                )
+                            }
+                            .buttonStyle(.plain)
+                        }
+
+                        Text("Recovery & Sync")
+                            .font(.subheadline)
+                            .foregroundStyle(OverloadTheme.textMuted)
+                            .padding(.top, 4)
+                            .padding(.horizontal, 4)
+
+                        recoveryAndSyncCard(state: state, now: now)
                     }
                     .padding(.horizontal, 16)
                     .padding(.vertical, 12)
                 }
                 .background(OverloadTheme.background)
-                .onChange(of: Int(now.timeIntervalSince1970) / 15) { _, _ in
+                .onChange(of: Int(now.timeIntervalSince1970) / 30) { _, _ in
                     store.refreshState(at: now)
                 }
             }
-            .navigationTitle("OVERLOAD")
-            .navigationBarTitleDisplayMode(.large)
+            .navigationBarTitleDisplayMode(.inline)
+            .sheet(item: $selectedStatDetail) { stat in
+                CompanionStatDetailSheet(stat: stat, store: store)
+            }
         }
     }
 
-    // MARK: - Sections
+    private func profileHeader(state: PlayerState, readiness: ReadinessStatus) -> some View {
+        HStack(alignment: .center, spacing: 12) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text("Overload")
+                    .font(.system(size: 22, weight: .bold))
+                    .foregroundStyle(OverloadTheme.textPrimary)
 
-    private func playerRankCard(state: PlayerState) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .center, spacing: 12) {
-                ZStack {
-                    Circle()
-                        .fill(OverloadTheme.rankAccent.opacity(0.18))
-                        .frame(width: 54, height: 54)
-                    Image(systemName: state.playerRank.badgeSymbol)
-                        .font(.title2.bold())
-                        .foregroundStyle(OverloadTheme.rankAccent)
-                }
+                HStack(spacing: 8) {
+                    Text(readiness.displayTitle)
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(OverloadTheme.color(for: readiness))
 
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(state.playerRank.title.uppercased())
-                        .font(.system(.caption, design: .rounded, weight: .black))
-                        .foregroundStyle(OverloadTheme.rankAccent)
-                    Text("LEVEL \(state.playerLevel)")
-                        .font(.system(.title2, design: .monospaced, weight: .black))
-                        .foregroundStyle(OverloadTheme.textPrimary)
-                        .monospacedDigit()
-                }
-
-                Spacer()
-
-                VStack(alignment: .trailing, spacing: 4) {
-                    HStack(spacing: 4) {
-                        Image(systemName: "flame.fill")
-                            .foregroundStyle(OverloadTheme.strength)
-                        Text("\(state.streak.currentWindowStreak)")
-                            .font(.system(.headline, design: .monospaced, weight: .black))
-                            .foregroundStyle(OverloadTheme.strength)
-                            .monospacedDigit()
-                    }
-                    Text("WIN STREAK")
-                        .font(.system(size: 9, weight: .bold, design: .rounded))
-                        .foregroundStyle(OverloadTheme.textSecondary)
-                }
-            }
-
-            VStack(alignment: .leading, spacing: 5) {
-                GeometryReader { proxy in
-                    ZStack(alignment: .leading) {
-                        Capsule()
-                            .fill(OverloadTheme.rankAccent.opacity(0.2))
-                        Capsule()
-                            .fill(
-                                LinearGradient(
-                                    colors: [OverloadTheme.rankAccent, OverloadTheme.cardio],
-                                    startPoint: .leading,
-                                    endPoint: .trailing
-                                )
-                            )
-                            .frame(width: max(6, proxy.size.width * state.playerLevelProgress))
-                    }
-                }
-                .frame(height: 8)
-
-                HStack {
-                    Text("\(Int(state.xpIntoPlayerLevel)) / \(Int(state.xpForNextPlayerLevel)) XP TO LV \(state.playerLevel + 1)")
-                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                        .foregroundStyle(OverloadTheme.textSecondary)
-                        .monospacedDigit()
-                    Spacer()
-                    Text("\(state.totalWorkoutsCompleted) SESSIONS")
-                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                    Text("·")
                         .foregroundStyle(OverloadTheme.textMuted)
-                }
-            }
-        }
-        .padding(16)
-        .background(OverloadTheme.surface, in: RoundedRectangle(cornerRadius: 18))
-        .overlay(
-            RoundedRectangle(cornerRadius: 18)
-                .strokeBorder(OverloadTheme.border, lineWidth: 1)
-        )
-    }
 
-    private func workoutWindowCard(window: WorkoutWindow?, now: Date) -> some View {
-        let windowState = window?.state ?? .open
-        let tint = OverloadTheme.color(for: windowState)
-        let remaining = window?.timeRemaining(at: now) ?? 0
-
-        return VStack(alignment: .leading, spacing: 14) {
-            HStack {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("WORKOUT WINDOW #\(window?.index ?? 1)")
-                        .font(.system(size: 11, weight: .black, design: .rounded))
+                    Text("\(state.playerRank.title) · LV \(state.playerLevel)")
+                        .font(.system(.footnote, design: .rounded, weight: .semibold))
                         .foregroundStyle(OverloadTheme.textSecondary)
-
-                    Text(windowState.displayBadge)
-                        .font(.system(.headline, design: .rounded, weight: .black))
-                        .foregroundStyle(tint)
-                }
-
-                Spacer()
-
-                VStack(alignment: .trailing, spacing: 2) {
-                    Text(windowState.isActiveForTraining ? "CLOSES IN" : "NEXT WINDOW")
-                        .font(.system(size: 9, weight: .bold, design: .rounded))
-                        .foregroundStyle(OverloadTheme.textSecondary)
-                    Text(CountdownFormatter.format(seconds: remaining))
-                        .font(.system(.title3, design: .monospaced, weight: .black))
-                        .foregroundStyle(tint)
                         .monospacedDigit()
                 }
             }
 
-            HStack(spacing: 18) {
-                WindowRingsClusterView(
-                    window: window,
-                    outerDiameter: 118,
-                    ringWidth: 10,
-                    spacing: 4
-                )
-                .opacity(windowState == .cooldown ? 0.45 : 1.0)
+            Spacer()
 
-                VStack(alignment: .leading, spacing: 10) {
-                    ForEach(Stat.allCases) { stat in
-                        let goal = window?.goal(for: stat)
-                        let accent = OverloadTheme.color(for: stat)
-                        let current = Int((goal?.currentPoints ?? 0).rounded())
-                        let target = Int((goal?.targetPoints ?? 100).rounded())
-                        let filled = goal?.isFilled ?? false
+            ZStack {
+                Circle()
+                    .fill(OverloadTheme.focus.opacity(0.18))
+                    .frame(width: 44, height: 44)
+                Image(systemName: state.playerRank.badgeSymbol)
+                    .font(.title3.bold())
+                    .foregroundStyle(OverloadTheme.focus)
+            }
+            .overlay(
+                Circle()
+                    .strokeBorder(OverloadTheme.focus.opacity(0.55), lineWidth: 1.5)
+            )
+        }
+        .padding(.horizontal, 4)
+        .padding(.bottom, 4)
+    }
 
-                        HStack(spacing: 8) {
-                            Circle()
-                                .fill(accent)
-                                .frame(width: 8, height: 8)
-                            VStack(alignment: .leading, spacing: 1) {
-                                HStack(spacing: 4) {
-                                    Text(stat.displayName.uppercased())
-                                        .font(.system(size: 11, weight: .heavy, design: .rounded))
-                                        .foregroundStyle(OverloadTheme.textPrimary)
-                                    if filled {
-                                        Image(systemName: "checkmark.circle.fill")
-                                            .font(.caption2)
-                                            .foregroundStyle(accent)
-                                    }
-                                }
-                                Text("\(current) / \(target) PTS")
-                                    .font(.system(size: 11, weight: .medium, design: .monospaced))
-                                    .foregroundStyle(OverloadTheme.textSecondary)
-                                    .monospacedDigit()
-                            }
+    private func levelDropBanner(_ message: String) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: "arrow.down.circle.fill")
+                .foregroundStyle(OverloadTheme.decay)
+            Text(message)
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(OverloadTheme.textPrimary)
+            Spacer()
+            Button("Dismiss") {
+                store.levelDropBannerMessage = nil
+            }
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(OverloadTheme.decay)
+        }
+        .padding(12)
+        .background(OverloadTheme.decayWash, in: RoundedRectangle(cornerRadius: 12))
+    }
+
+    private func recoveryAndSyncCard(state: PlayerState, now: Date) -> some View {
+        let isFrozen = state.isFrozen(at: now)
+
+        return VStack(alignment: .leading, spacing: 12) {
+            // Optional Recovery Protein Shortcuts for resting windows
+            ForEach(Stat.windowedStats) { stat in
+                if let window = state.window(for: stat),
+                   window.state.showsLockedWhiteRing,
+                   !window.proteinRecoveryApplied
+                {
+                    Button {
+                        _ = store.applyRecoveryShortcut(for: stat)
+                    } label: {
+                        HStack {
+                            Image(systemName: "bolt.heart.fill")
+                            Text("Log Recovery Protein — Shorten \(stat.displayName) Cooldown")
+                                .font(.footnote.weight(.semibold))
+                            Spacer()
                         }
+                        .padding(.vertical, 4)
                     }
+                    .buttonStyle(.borderedProminent)
+                    .tint(OverloadTheme.color(for: stat))
+                    .foregroundStyle(Color.black)
                 }
-                Spacer(minLength: 0)
             }
 
-            if windowState == .completed || windowState == .missed {
-                Button {
-                    store.acknowledgeWindowTransition()
-                } label: {
-                    Text(windowState == .completed ? "ENTER COOLDOWN" : "ACKNOWLEDGE WINDOW")
-                        .font(.system(.caption, design: .rounded, weight: .black))
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 6)
-                }
-                .buttonStyle(.borderedProminent)
-                .tint(OverloadTheme.cooldownTint)
-            }
-        }
-        .padding(16)
-        .background(OverloadTheme.surface, in: RoundedRectangle(cornerRadius: 18))
-        .overlay(
-            RoundedRectangle(cornerRadius: 18)
-                .strokeBorder(tint.opacity(0.35), lineWidth: 1)
-        )
-    }
-
-    private func attributesCard(state: PlayerState) -> some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text("CORE ATTRIBUTES")
-                .font(.system(size: 11, weight: .black, design: .rounded))
-                .foregroundStyle(OverloadTheme.textSecondary)
-
-            ForEach(Stat.allCases) { stat in
-                StatBarView(
-                    stat: stat,
-                    progress: state.progress(for: stat),
-                    compact: false
-                )
-            }
-        }
-        .padding(16)
-        .background(OverloadTheme.surface, in: RoundedRectangle(cornerRadius: 18))
-        .overlay(
-            RoundedRectangle(cornerRadius: 18)
-                .strokeBorder(OverloadTheme.border, lineWidth: 1)
-        )
-    }
-
-    private var syncAndToolsCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("APPLE HEALTH & SYNC")
-                .font(.system(size: 11, weight: .black, design: .rounded))
-                .foregroundStyle(OverloadTheme.textSecondary)
-
+            // HealthKit Backfill
             Button {
                 Task {
                     await store.backfillFromHealthKit(days: 30)
@@ -246,51 +166,210 @@ struct ProfileView: View {
                     } else {
                         Image(systemName: "heart.text.square.fill")
                     }
-                    Text(store.isSyncingHealthKit ? "BACKFILLING WORKOUTS..." : "BACKFILL PAST 30 DAYS FROM HEALTHKIT")
-                        .font(.system(.caption, design: .rounded, weight: .black))
+                    Text(store.isSyncingHealthKit ? "Backfilling Workouts..." : "Backfill Past 30 Days from Apple Health")
+                        .font(.footnote.weight(.semibold))
+                    Spacer()
                 }
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 6)
+                .padding(.vertical, 4)
             }
             .buttonStyle(.borderedProminent)
-            .tint(OverloadTheme.endurance)
+            .tint(OverloadTheme.cardio)
             .foregroundStyle(Color.black)
             .disabled(store.isSyncingHealthKit)
 
-            if let message = store.lastStatusMessage {
-                Text(message)
+            // Rest / Injury Freeze Toggle
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Rest / Injury Freeze")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(OverloadTheme.textPrimary)
+                    Text(isFrozen ? "Window expiry & decay paused." : "Pause decay for travel, illness, or rest.")
+                        .font(.caption)
+                        .foregroundStyle(OverloadTheme.textMuted)
+                }
+                Spacer()
+                Button(isFrozen ? "Resume" : "Freeze 3d") {
+                    store.setRestFreeze(days: isFrozen ? nil : 3)
+                }
+                .buttonStyle(.bordered)
+                .tint(OverloadTheme.focus)
+            }
+
+            if let msg = store.lastStatusMessage {
+                Text(msg)
                     .font(.caption)
                     .foregroundStyle(OverloadTheme.textSecondary)
             }
-
-            Divider()
-                .overlay(OverloadTheme.border)
-
-            HStack(spacing: 10) {
-                Button {
-                    _ = store.logSimulatedWorkout(activity: .running, durationMinutes: 25)
-                } label: {
-                    Text("SIMULATE RUN")
-                        .font(.system(size: 11, weight: .bold, design: .rounded))
-                        .frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.bordered)
-
-                Button {
-                    store.debugSkipCooldownToNextWindow()
-                } label: {
-                    Text("NEXT WINDOW")
-                        .font(.system(size: 11, weight: .bold, design: .rounded))
-                        .frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.bordered)
-            }
         }
-        .padding(16)
-        .background(OverloadTheme.surface, in: RoundedRectangle(cornerRadius: 18))
+        .padding(14)
+        .background(OverloadTheme.surface, in: RoundedRectangle(cornerRadius: 14))
         .overlay(
-            RoundedRectangle(cornerRadius: 18)
+            RoundedRectangle(cornerRadius: 14)
                 .strokeBorder(OverloadTheme.border, lineWidth: 1)
         )
+    }
+}
+
+/// Tappable stat detail & quick set-logging sheet on iPhone companion.
+private struct CompanionStatDetailSheet: View {
+    let stat: Stat
+    @Bindable var store: OverloadStore
+    @Environment(\.dismiss) private var dismiss
+    @State private var feedback: String?
+
+    var body: some View {
+        let state = store.playerState
+        let progress = state.progress(for: stat)
+        let window = state.window(for: stat)
+        let accent = OverloadTheme.color(for: stat)
+        let isResting = window?.state.showsLockedWhiteRing == true
+
+        NavigationStack {
+            ScrollView {
+                VStack(spacing: 16) {
+                    OverloadRingView(
+                        stat: stat,
+                        progress: progress,
+                        window: window,
+                        diameter: 108
+                    )
+                    .padding(.top, 6)
+
+                    VStack(spacing: 4) {
+                        Text(stat.cardTitle)
+                            .font(.title3.weight(.bold))
+                            .foregroundStyle(accent)
+                        Text("\(progress.levelLabel) · \(Int((progress.lockedLevelProgress * 100).rounded()))% toward next level")
+                            .font(.system(.subheadline, design: .rounded))
+                            .foregroundStyle(OverloadTheme.textSecondary)
+                            .monospacedDigit()
+                    }
+
+                    if stat.hasWorkoutWindow, let window {
+                        WorkoutWindowSubCardView(
+                            stat: stat,
+                            window: window,
+                            now: .now,
+                            closingWarningSeconds: store.engine.config.windowSchedule.closingWarningSeconds,
+                            compact: false
+                        )
+                    }
+
+                    // Rulebook guidance (paraphrased original copy)
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("How \(stat.displayName) works")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(OverloadTheme.textPrimary)
+                        Text(rulebookCopy(for: stat))
+                            .font(.footnote)
+                            .foregroundStyle(OverloadTheme.textSecondary)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(14)
+                    .background(OverloadTheme.surface, in: RoundedRectangle(cornerRadius: 14))
+
+                    if let feedback {
+                        Text(feedback)
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(OverloadTheme.healthy)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+
+                    // Strength set quick-logger with equipment variety padlocks
+                    if stat == .strength && !isResting {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("Log Strength Sets (rotate equipment)")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(OverloadTheme.strength)
+
+                            let locked = window?.lockedExercises ?? []
+                            ForEach(StrengthExercise.allCases) { exercise in
+                                let isLocked = locked.contains(exercise)
+                                Button {
+                                    let rec = StrengthSetRecord(
+                                        exercise: exercise,
+                                        sets: 3,
+                                        reps: exercise.defaultReps,
+                                        weightKg: exercise.defaultLoadKg
+                                    )
+                                    let outcome = store.logStrengthSet(rec)
+                                    if case .logged(let delta, _, _, let lockedIn, _, _) = outcome {
+                                        feedback = lockedIn
+                                            ? "Session locked in! Rest and recover."
+                                            : "\(exercise.displayName) +\(Int((delta * 100).rounded()))% — switch exercises."
+                                    }
+                                } label: {
+                                    HStack {
+                                        Image(systemName: isLocked ? "lock.fill" : exercise.symbolName)
+                                            .foregroundStyle(isLocked ? OverloadTheme.textMuted : accent)
+                                        Text(exercise.displayName)
+                                            .font(.subheadline.weight(.medium))
+                                            .foregroundStyle(isLocked ? OverloadTheme.textMuted : OverloadTheme.textPrimary)
+                                        Spacer()
+                                        Text(isLocked ? "Used" : "Log 3×\(exercise.defaultReps)")
+                                            .font(.caption.weight(.semibold))
+                                            .foregroundStyle(isLocked ? OverloadTheme.textMuted : accent)
+                                    }
+                                    .padding(10)
+                                    .background(OverloadTheme.surface, in: RoundedRectangle(cornerRadius: 10))
+                                    .opacity(isLocked ? 0.55 : 1.0)
+                                }
+                                .buttonStyle(.plain)
+                                .disabled(isLocked)
+                            }
+                        }
+                    } else if !isResting {
+                        Button {
+                            let sample: ActivityType = stat == .cardio ? .running : .meditation
+                            let summary = store.logSimulatedWorkout(activity: sample, durationMinutes: stat == .focus ? 10 : 25)
+                            feedback = summary.windowLockedIn
+                                ? "Window locked in! Rest and recover."
+                                : "+\(Int((summary.ringProgressDelta * 100).rounded()))% \(stat.displayName) logged."
+                        } label: {
+                            Text(stat == .focus ? "Log 10m Focus Session" : "Log Quick \(stat.displayName) Session")
+                                .font(.subheadline.weight(.semibold))
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 6)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(accent)
+                        .foregroundStyle(Color.black)
+                    } else if window?.proteinRecoveryApplied == false {
+                        Button {
+                            _ = store.applyRecoveryShortcut(for: stat)
+                            feedback = "Recovery fuel logged — cooldown shortened."
+                        } label: {
+                            Label("Log Recovery Protein", systemImage: "bolt.heart.fill")
+                                .font(.subheadline.weight(.semibold))
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 6)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(accent)
+                        .foregroundStyle(Color.black)
+                    }
+                }
+                .padding(16)
+            }
+            .background(OverloadTheme.background)
+            .navigationTitle(stat.displayName)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Done") { dismiss() }
+                }
+            }
+        }
+    }
+
+    private func rulebookCopy(for stat: Stat) -> String {
+        switch stat {
+        case .strength:
+            "Log distinct lifting movements or strength workouts during an open window to fill the 33% slice past the white tick. Three completed windows advance Strength by a full level. Rotate equipment after each set, finish before the window closes to lock in gains, and rest while the ring is white."
+        case .cardio:
+            "Train running, cycling, swimming, rowing, or heavy bag rounds while your Cardio window is open. Crossing the white tick locks in up to 33% of a level and starts your recovery cooldown. Heavy bag work caps halfway through a window — mix in another cardio mode to close the ring."
+        case .focus:
+            "Build Focus permanently through meditation, mindful sessions, yoga, mobility, and concentration sports. Focus never uses a timed window, never enters cooldown, and never decays."
+        }
     }
 }

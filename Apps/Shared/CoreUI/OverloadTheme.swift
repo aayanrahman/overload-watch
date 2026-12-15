@@ -1,57 +1,74 @@
 import OverloadCore
 import SwiftUI
 
-/// Original dark-obsidian visual design system for Overload.
+/// Original dark-OLED color palette for Overload.
 public enum OverloadTheme {
     // MARK: - Surfaces
 
-    public static let background = Color(red: 0.031, green: 0.035, blue: 0.047)       // #08090C
-    public static let surface = Color(red: 0.075, green: 0.086, blue: 0.114)          // #13161D
-    public static let surfaceElevated = Color(red: 0.114, green: 0.129, blue: 0.169)  // #1D212B
+    #if os(watchOS)
+    public static let background = Color.black                                           // #000000 OLED
+    public static let surface = Color(red: 0.078, green: 0.086, blue: 0.102)             // #14161A
+    #else
+    public static let background = Color(red: 0.078, green: 0.086, blue: 0.098)          // #141619
+    public static let surface = Color(red: 0.043, green: 0.047, blue: 0.055)             // #0B0C0E
+    #endif
+    public static let surfaceElevated = Color(red: 0.114, green: 0.122, blue: 0.141)     // #1D1F24
+    public static let cooldownSurface = Color(red: 0.157, green: 0.165, blue: 0.180)     // #282A2E
     public static let border = Color.white.opacity(0.09)
+
+    // MARK: - Ring Tokens
+
+    public static let ringTrack = Color(red: 0.133, green: 0.141, blue: 0.157)           // #222428
+    public static let ringLockedWhite = Color(red: 0.949, green: 0.957, blue: 0.973)     // #F2F4F8
+    public static let ringTargetTick = Color.white                                       // #FFFFFF
 
     // MARK: - Stat Accents
 
-    public static let cardio = Color(red: 1.000, green: 0.231, blue: 0.361)           // #FF3B5C
-    public static let endurance = Color(red: 0.000, green: 0.898, blue: 0.765)        // #00E5C3
-    public static let strength = Color(red: 1.000, green: 0.690, blue: 0.125)         // #FFB020
+    public static let strength = Color(red: 0.984, green: 0.706, blue: 0.816)            // #FBB4D0
+    public static let strengthWash = Color(red: 0.224, green: 0.125, blue: 0.192)        // #392031
 
-    // MARK: - System Accents
+    public static let cardio = Color(red: 0.522, green: 0.925, blue: 0.855)              // #85ECDA
+    public static let cardioWash = Color(red: 0.067, green: 0.188, blue: 0.212)          // #113036
 
-    public static let rankAccent = Color(red: 0.659, green: 0.333, blue: 0.969)       // #A855F7
-    public static let windowOpen = Color(red: 0.180, green: 0.922, blue: 0.569)       // #2EEB91
-    public static let cooldownTint = Color(red: 0.369, green: 0.588, blue: 1.000)     // #5E96FF
-    public static let missedTint = Color(red: 1.000, green: 0.341, blue: 0.341)       // #FF5757
+    public static let focus = Color(red: 0.718, green: 0.600, blue: 1.000)               // #B799FF
+    public static let focusWash = Color(red: 0.145, green: 0.114, blue: 0.294)           // #251D4B
+
+    // MARK: - Semantic Status
+
+    public static let healthy = Color(red: 0.408, green: 0.725, blue: 0.471)             // #68B978
+    public static let warning = Color(red: 0.902, green: 0.722, blue: 0.298)             // #E6B84C
+    public static let warningWash = Color(red: 0.235, green: 0.192, blue: 0.090)
+    public static let decay = Color(red: 0.941, green: 0.416, blue: 0.471)               // #F06A78
+    public static let decayWash = Color(red: 0.245, green: 0.110, blue: 0.130)
 
     // MARK: - Text
 
     public static let textPrimary = Color.white
-    public static let textSecondary = Color(white: 0.66)
-    public static let textMuted = Color(white: 0.44)
+    public static let textSecondary = Color(red: 0.784, green: 0.804, blue: 0.827)       // #C8CDD3
+    public static let textMuted = Color(red: 0.557, green: 0.584, blue: 0.627)           // #8E95A0
 
     public static func color(for stat: Stat) -> Color {
         switch stat {
-        case .cardio: cardio
-        case .endurance: endurance
         case .strength: strength
+        case .cardio: cardio
+        case .focus: focus
         }
     }
 
-    public static func gradient(for stat: Stat) -> LinearGradient {
-        let base = color(for: stat)
-        return LinearGradient(
-            colors: [base, base.opacity(0.75)],
-            startPoint: .topLeading,
-            endPoint: .bottomTrailing
-        )
+    public static func windowWash(for stat: Stat) -> Color {
+        switch stat {
+        case .strength: strengthWash
+        case .cardio: cardioWash
+        case .focus: focusWash
+        }
     }
 
-    public static func color(for windowState: WindowState) -> Color {
-        switch windowState {
-        case .open, .inProgress: windowOpen
-        case .completed: endurance
-        case .missed: missedTint
-        case .cooldown: cooldownTint
+    public static func color(for readiness: ReadinessStatus) -> Color {
+        switch readiness {
+        case .ready: healthy
+        case .recovering: textSecondary
+        case .windowClosing: warning
+        case .freezeActive: focus
         }
     }
 }

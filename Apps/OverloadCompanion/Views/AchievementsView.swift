@@ -12,27 +12,25 @@ struct AchievementsView: View {
 
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
-                    // Summary Header
+                VStack(alignment: .leading, spacing: 12) {
                     HStack {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("ACHIEVEMENTS & UNLOCKS")
-                                .font(.system(size: 11, weight: .black, design: .rounded))
-                                .foregroundStyle(OverloadTheme.textSecondary)
-                            Text("\(unlockedMap.count) / \(definitions.count) UNLOCKED")
-                                .font(.system(.title3, design: .monospaced, weight: .black))
-                                .foregroundStyle(OverloadTheme.rankAccent)
+                            Text("Challenges & Unlocks")
+                                .font(.subheadline)
+                                .foregroundStyle(OverloadTheme.textMuted)
+                            Text("\(unlockedMap.count) / \(definitions.count) Unlocked")
+                                .font(.system(.title3, design: .rounded, weight: .bold))
+                                .foregroundStyle(OverloadTheme.focus)
                                 .monospacedDigit()
                         }
                         Spacer()
                         Image(systemName: "trophy.fill")
                             .font(.title2)
-                            .foregroundStyle(OverloadTheme.strength)
+                            .foregroundStyle(OverloadTheme.warning)
                     }
                     .padding(16)
-                    .background(OverloadTheme.surface, in: RoundedRectangle(cornerRadius: 18))
+                    .background(OverloadTheme.surface, in: RoundedRectangle(cornerRadius: 16))
 
-                    // Achievements List
                     ForEach(definitions) { definition in
                         let unlockedAt = unlockedMap[definition.id]
                         let isUnlocked = unlockedAt != nil
@@ -40,63 +38,58 @@ struct AchievementsView: View {
                         HStack(spacing: 12) {
                             ZStack {
                                 Circle()
-                                    .fill(isUnlocked ? OverloadTheme.rankAccent.opacity(0.22) : OverloadTheme.surfaceElevated)
-                                    .frame(width: 44, height: 44)
+                                    .fill(isUnlocked ? OverloadTheme.focus.opacity(0.22) : OverloadTheme.surfaceElevated)
+                                    .frame(width: 42, height: 42)
                                 Image(systemName: definition.symbolName)
                                     .font(.headline)
-                                    .foregroundStyle(isUnlocked ? OverloadTheme.rankAccent : OverloadTheme.textMuted)
+                                    .foregroundStyle(isUnlocked ? OverloadTheme.focus : OverloadTheme.textMuted)
                             }
 
                             VStack(alignment: .leading, spacing: 3) {
                                 HStack(spacing: 6) {
-                                    Text(definition.title.uppercased())
-                                        .font(.system(.caption, design: .rounded, weight: .heavy))
+                                    Text(definition.title)
+                                        .font(.subheadline.weight(.semibold))
                                         .foregroundStyle(isUnlocked ? OverloadTheme.textPrimary : OverloadTheme.textSecondary)
 
                                     if let rewardTitle = definition.rewardTitle, isUnlocked {
-                                        Text("TITLE: \(rewardTitle.uppercased())")
-                                            .font(.system(size: 8, weight: .black, design: .monospaced))
-                                            .foregroundStyle(OverloadTheme.strength)
-                                            .padding(.horizontal, 5)
+                                        Text(rewardTitle)
+                                            .font(.system(size: 9, weight: .bold, design: .rounded))
+                                            .foregroundStyle(OverloadTheme.warning)
+                                            .padding(.horizontal, 6)
                                             .padding(.vertical, 2)
-                                            .background(OverloadTheme.strength.opacity(0.16), in: Capsule())
+                                            .background(OverloadTheme.warning.opacity(0.16), in: Capsule())
                                     }
                                 }
 
                                 Text(definition.subtitle)
-                                    .font(.caption2)
-                                    .foregroundStyle(OverloadTheme.textSecondary)
+                                    .font(.caption)
+                                    .foregroundStyle(OverloadTheme.textMuted)
 
                                 if let unlockedAt {
                                     Text("Unlocked \(unlockedAt.formatted(date: .abbreviated, time: .omitted))")
-                                        .font(.system(size: 10, weight: .medium, design: .monospaced))
-                                        .foregroundStyle(OverloadTheme.windowOpen)
+                                        .font(.caption2)
+                                        .foregroundStyle(OverloadTheme.healthy)
                                 }
                             }
 
                             Spacer()
 
                             VStack(alignment: .trailing, spacing: 2) {
-                                if isUnlocked {
-                                    Image(systemName: "checkmark.seal.fill")
-                                        .foregroundStyle(OverloadTheme.windowOpen)
-                                } else {
-                                    Image(systemName: "lock.fill")
-                                        .foregroundStyle(OverloadTheme.textMuted)
-                                }
+                                Image(systemName: isUnlocked ? "checkmark.seal.fill" : "lock.fill")
+                                    .foregroundStyle(isUnlocked ? OverloadTheme.healthy : OverloadTheme.textMuted)
                                 if definition.bonusXP > 0 {
                                     Text("+\(Int(definition.bonusXP)) XP")
-                                        .font(.system(size: 10, weight: .bold, design: .monospaced))
-                                        .foregroundStyle(isUnlocked ? OverloadTheme.rankAccent : OverloadTheme.textMuted)
+                                        .font(.system(size: 10, weight: .semibold, design: .rounded))
+                                        .foregroundStyle(isUnlocked ? OverloadTheme.focus : OverloadTheme.textMuted)
                                 }
                             }
                         }
                         .padding(14)
-                        .background(OverloadTheme.surface, in: RoundedRectangle(cornerRadius: 16))
+                        .background(OverloadTheme.surface, in: RoundedRectangle(cornerRadius: 14))
                         .overlay(
-                            RoundedRectangle(cornerRadius: 16)
+                            RoundedRectangle(cornerRadius: 14)
                                 .strokeBorder(
-                                    isUnlocked ? OverloadTheme.rankAccent.opacity(0.45) : OverloadTheme.border,
+                                    isUnlocked ? OverloadTheme.focus.opacity(0.45) : OverloadTheme.border,
                                     lineWidth: 1
                                 )
                         )

@@ -1,131 +1,124 @@
 import OverloadCore
 import SwiftUI
 
-/// Punchy post-workout XP summary screen with animated level-up / window-clear celebration and haptics.
+/// Post-workout summary sheet handling white-tick lock-in celebration, level-ups,
+/// early-exit lock-in warning, heavy bag cap notice, and optional protein recovery shortcut.
 struct WorkoutSummaryView: View {
     let summary: WorkoutRewardSummary
+    @Bindable var store: OverloadStore
     let onDismiss: () -> Void
 
-    @State private var animateHero = false
-    @State private var showLevelPulse = false
+    @State private var animatePulse = false
+    @State private var recoveryLogged = false
 
     var body: some View {
+        let stat = summary.primaryStat
+        let progress = store.playerState.progress(for: stat)
+        let window = store.playerState.window(for: stat)
+        let accent = OverloadTheme.color(for: stat)
+
         ScrollView {
             VStack(spacing: 10) {
-                if summary.didPlayerLevelUp || summary.windowCompleted || summary.didRankUp {
-                    celebrationBanner
-                }
+                OverloadRingView(
+                    stat: stat,
+                    progress: progress,
+                    window: window,
+                    diameter: 66
+                )
+                .scaleEffect(animatePulse ? 1.0 : 0.85)
+                .animation(.spring(response: 0.45, dampingFraction: 0.65), value: animatePulse)
 
-                // Total XP Card
-                VStack(spacing: 4) {
-                    Text("WORKOUT COMPLETE")
-                        .font(.system(size: 9, weight: .black, design: .rounded))
+                // Headline
+                VStack(spacing: 3) {
+                    if let leveled = summary.statLevelUp {
+                        Text("Reached Level \(leveled.upperBound)/\(progress.maxLevel)!")
+                            .font(.system(.headline, design: .rounded, weight: .bold))
+                            .foregroundStyle(accent)
+                    } else if summary.windowLockedIn {
+                        Text("Session complete")
+                            .font(.system(.headline, weight: .semibold))
+                            .foregroundStyle(OverloadTheme.ringLockedWhite)
+                    } else if summary.needsFinishToLockIn {
+                        Text("Session incomplete")
+                            .font(.system(.headline, weight: .semibold))
+                            .foregroundStyle(OverloadTheme.warning)
+                    } else {
+                        Text("\(stat.displayName) +\(Int((summary.ringProgressDelta * 100).rounded()))%")
+                            .font(.system(.headline, design: .rounded, weight: .bold))
+                            .foregroundStyle(accent)
+                    }
+
+                    Text("+\(Int((summary.ringProgressDelta * 100).rounded()))% \(stat.displayName) · +\(Int(summary.totalXPGained)) XP")
+                        .font(.system(.caption2, design: .rounded))
                         .foregroundStyle(OverloadTheme.textSecondary)
-
-                    Text("+\(Int(summary.totalXPGained)) XP")
-                        .font(.system(.title2, design: .monospaced, weight: .black))
-                        .foregroundStyle(OverloadTheme.windowOpen)
                         .monospacedDigit()
-                        .scaleEffect(animateHero ? 1.0 : 0.72)
-                        .animation(.spring(response: 0.45, dampingFraction: 0.58), value: animateHero)
+                }
 
+                // Contextual status sub-card
+                if summary.windowLockedIn {
                     HStack(spacing: 6) {
-                        if summary.wasInsideActiveWindow {
-                            badgePill(
-                                String(format: "%.1fx WINDOW", summary.windowMultiplierApplied),
-                                color: OverloadTheme.windowOpen
-                            )
-                        } else {
-                            badgePill("OFF-WINDOW", color: OverloadTheme.cooldownTint)
-                        }
-
-                        if !summary.ringsClosedThisWorkout.isEmpty {
-                            badgePill(
-                                "\(summary.ringsClosedThisWorkout.count) RING\(summary.ringsClosedThisWorkout.count == 1 ? "" : "S") CLOSED",
-                                color: OverloadTheme.strength
-                            )
-                        }
+                        Text("Session complete. Rest and recover.")
+                            .font(.system(size: 11))
+                            .foregroundStyle(OverloadTheme.textSecondary)
+                        Spacer()
+                        Image(systemName: "clock")
+                            .font(.caption)
+                            .foregroundStyle(OverloadTheme.textSecondary)
                     }
-                }
-                .frame(maxWidth: .infinity)
-                .padding(10)
-                .background(OverloadTheme.surface, in: RoundedRectangle(cornerRadius: 14))
+                    .padding(10)
+                    .background(OverloadTheme.cooldownSurface, in: RoundedRectangle(cornerRadius: 10))
 
-                // Per-stat XP & ring deltas
-                VStack(spacing: 6) {
-                    ForEach(Stat.allCases) { stat in
-                        let xpGain = summary.xpGainedByStat[stat] ?? 0
-                        let ringGain = summary.ringPointsGainedByStat[stat] ?? 0
-                        let leveledRange = summary.statLevelUps[stat]
-                        let accent = OverloadTheme.color(for: stat)
-
-                        if xpGain > 0 || ringGain > 0 {
-                            HStack {
-                                Image(systemName: stat.symbolName)
-                                    .font(.caption2)
-                                    .foregroundStyle(accent)
-                                Text(stat.displayName.uppercased())
-                                    .font(.system(size: 10, weight: .bold, design: .rounded))
-                                    .foregroundStyle(OverloadTheme.textPrimary)
-                                Spacer()
-                                if let range = leveledRange {
-                                    Text("LV \(range.upperBound)!")
-                                        .font(.system(size: 9, weight: .black, design: .monospaced))
-                                        .foregroundStyle(Color.black)
-                                        .padding(.horizontal, 5)
-                                        .padding(.vertical, 2)
-                                        .background(accent, in: Capsule())
-                                }
-                                Text("+\(Int(xpGain)) XP")
-                                    .font(.system(size: 10, weight: .heavy, design: .monospaced))
-                                    .foregroundStyle(accent)
-                                    .monospacedDigit()
-                            }
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 6)
-                            .background(OverloadTheme.surface, in: RoundedRectangle(cornerRadius: 10))
+                    if !recoveryLogged && window?.proteinRecoveryApplied == false {
+                        Button {
+                            WatchHaptics.ringClosed()
+                            _ = store.applyRecoveryShortcut(for: stat)
+                            recoveryLogged = true
+                        } label: {
+                            Label("Log Recovery Protein", systemImage: "bolt.heart.fill")
+                                .font(.system(.caption2, weight: .semibold))
+                                .frame(maxWidth: .infinity)
                         }
+                        .buttonStyle(.borderedProminent)
+                        .tint(accent)
+                        .foregroundStyle(Color.black)
+                    } else if recoveryLogged {
+                        Text("Recovery fuel logged — cooldown shortened.")
+                            .font(.system(size: 10, weight: .medium))
+                            .foregroundStyle(OverloadTheme.healthy)
                     }
+                } else if summary.needsFinishToLockIn {
+                    let remPct = Int(((window?.remainingToLockIn ?? 0) * 100).rounded())
+                    Text("Finish the session to lock in your gains (+\(remPct)% left).")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(OverloadTheme.warning)
+                        .padding(9)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(OverloadTheme.warningWash, in: RoundedRectangle(cornerRadius: 10))
                 }
 
-                // Cooldown preview if window finished
-                if summary.windowCompleted, let updated = summary.updatedWindow {
-                    VStack(spacing: 3) {
-                        Text("ALL CIRCLES FILLED")
-                            .font(.system(size: 9, weight: .black, design: .rounded))
-                            .foregroundStyle(OverloadTheme.endurance)
-                        Text("Next window in \(CountdownFormatter.short(seconds: updated.timeRemaining(at: .now)))")
-                            .font(.system(.caption2, design: .monospaced, weight: .bold))
-                            .foregroundStyle(OverloadTheme.textPrimary)
-                    }
-                    .frame(maxWidth: .infinity)
-                    .padding(8)
-                    .background(OverloadTheme.endurance.opacity(0.14), in: RoundedRectangle(cornerRadius: 12))
+                if summary.hitActivityWindowCap {
+                    Text("Heavy bag gains capped for this window — switch cardio to finish.")
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(OverloadTheme.cardio)
+                        .padding(8)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(OverloadTheme.cardioWash, in: RoundedRectangle(cornerRadius: 10))
                 }
 
-                // Newly unlocked achievements
                 if !summary.newlyUnlockedAchievements.isEmpty {
-                    VStack(alignment: .leading, spacing: 5) {
-                        Text("UNLOCKED")
-                            .font(.system(size: 9, weight: .black, design: .rounded))
-                            .foregroundStyle(OverloadTheme.rankAccent)
+                    VStack(alignment: .leading, spacing: 4) {
                         ForEach(summary.newlyUnlockedAchievements) { ach in
                             HStack(spacing: 6) {
                                 Image(systemName: ach.symbolName)
                                     .font(.caption2)
-                                    .foregroundStyle(OverloadTheme.rankAccent)
-                                VStack(alignment: .leading, spacing: 1) {
-                                    Text(ach.title)
-                                        .font(.system(size: 10, weight: .bold, design: .rounded))
-                                        .foregroundStyle(OverloadTheme.textPrimary)
-                                    Text("+\(Int(ach.bonusXP)) XP")
-                                        .font(.system(size: 9, weight: .bold, design: .monospaced))
-                                        .foregroundStyle(OverloadTheme.rankAccent)
-                                }
+                                    .foregroundStyle(OverloadTheme.focus)
+                                Text(ach.title)
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .foregroundStyle(OverloadTheme.textPrimary)
                                 Spacer()
                             }
-                            .padding(6)
-                            .background(OverloadTheme.rankAccent.opacity(0.15), in: RoundedRectangle(cornerRadius: 10))
+                            .padding(7)
+                            .background(OverloadTheme.focusWash, in: RoundedRectangle(cornerRadius: 8))
                         }
                     }
                 }
@@ -134,84 +127,26 @@ struct WorkoutSummaryView: View {
                     WatchHaptics.tap()
                     onDismiss()
                 } label: {
-                    Text(summary.windowCompleted ? "START COOLDOWN" : "DONE")
-                        .font(.system(.caption, design: .rounded, weight: .black))
+                    Text("Done")
+                        .font(.system(.caption, weight: .semibold))
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.borderedProminent)
-                .tint(OverloadTheme.windowOpen)
-                .foregroundStyle(Color.black)
+                .tint(OverloadTheme.surfaceElevated)
             }
             .padding(.horizontal, 6)
             .padding(.bottom, 12)
         }
         .background(OverloadTheme.background)
         .onAppear {
-            animateHero = true
-            showLevelPulse = true
-            triggerHaptics()
-        }
-    }
-
-    private var celebrationBanner: some View {
-        let title: String
-        let subtitle: String
-        let accent: Color
-
-        if summary.didRankUp {
-            title = "RANK UP!"
-            subtitle = "\(summary.newRank.title.uppercased()) · LV \(summary.newPlayerLevel)"
-            accent = OverloadTheme.rankAccent
-        } else if summary.didPlayerLevelUp {
-            title = "LEVEL UP!"
-            subtitle = "PLAYER LEVEL \(summary.newPlayerLevel)"
-            accent = OverloadTheme.rankAccent
-        } else {
-            title = "WINDOW CLEAR!"
-            subtitle = "ALL CIRCLES FILLED"
-            accent = OverloadTheme.endurance
-        }
-
-        return VStack(spacing: 3) {
-            Image(systemName: summary.didPlayerLevelUp ? "bolt.circle.fill" : "checkmark.seal.fill")
-                .font(.title3)
-                .foregroundStyle(accent)
-                .scaleEffect(showLevelPulse ? 1.12 : 0.85)
-                .animation(.easeInOut(duration: 0.7).repeatForever(autoreverses: true), value: showLevelPulse)
-
-            Text(title)
-                .font(.system(.headline, design: .rounded, weight: .black))
-                .foregroundStyle(accent)
-
-            Text(subtitle)
-                .font(.system(size: 10, weight: .bold, design: .monospaced))
-                .foregroundStyle(OverloadTheme.textPrimary)
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 10)
-        .background(accent.opacity(0.18), in: RoundedRectangle(cornerRadius: 14))
-        .overlay(
-            RoundedRectangle(cornerRadius: 14)
-                .strokeBorder(accent.opacity(0.75), lineWidth: 1.5)
-        )
-    }
-
-    private func badgePill(_ text: String, color: Color) -> some View {
-        Text(text)
-            .font(.system(size: 8, weight: .black, design: .monospaced))
-            .foregroundStyle(color)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 2)
-            .background(color.opacity(0.16), in: Capsule())
-    }
-
-    private func triggerHaptics() {
-        if summary.didPlayerLevelUp || summary.didAnyStatLevelUp || summary.didRankUp {
-            WatchHaptics.levelUp()
-        } else if summary.windowCompleted {
-            WatchHaptics.windowCompleted()
-        } else if !summary.ringsClosedThisWorkout.isEmpty {
-            WatchHaptics.ringClosed()
+            animatePulse = true
+            if summary.didStatLevelUp || summary.didPlayerLevelUp {
+                WatchHaptics.levelUp()
+            } else if summary.windowLockedIn {
+                WatchHaptics.windowCompleted()
+            } else if summary.ringProgressDelta > 0 {
+                WatchHaptics.ringClosed()
+            }
         }
     }
 }
