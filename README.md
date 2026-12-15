@@ -95,6 +95,7 @@ Captured from the watchOS 11 and iOS 18 Simulators using deterministic demo scen
 - **Progressive Overload & Diminishing Returns:** Each stat and strength exercise maintains a rolling performance baseline. Beating your baseline awards an overload multiplier (up to `1.25x`) to close rings faster, while repeating light under-loaded effort yields diminishing returns (`0.35x`–`0.99x`).
 - **Optional Recovery Shortcut:** Logging post-workout recovery protein cuts remaining cooldown by 50% down to a healthy 12-hour floor (once per cooldown).
 - **HealthKit Backfill:** Imports past Apple Health workouts and Mindful Sessions chronologically (deduplicated by `UUID`) to backfill levels, XP, and achievements.
+- **Original Sound Effects & watchOS Haptics:** Eight tiny synthesized WAV cues (`Apps/Shared/Resources/Sounds/`, ~188 KB total, generated via `python3 scripts/generate-sounds.py` with no third-party samples) cover window open, closing warning, progress tick, white-tick lock-in, level up, level lost/decay, locked/resting rejection, and Focus gain — paired with `WKHapticType` choreography, toggleable via **Sound Effects** (on by default), and configured with `.ambient` audio so Silent Mode and workout music are always respected.
 
 ---
 

@@ -18,9 +18,16 @@ public final class OverloadStore {
     public private(set) var lastStatusMessage: String?
     /// Surfaced when missed-window decay drops a stat level ("Strength dropped a level").
     public var levelDropBannerMessage: String?
+    /// Persisted toggle for Overload's synthesized sound effects (default on; respects Silent Mode).
+    public var isSoundEnabled: Bool {
+        didSet {
+            soundEngine.isSoundEnabled = isSoundEnabled
+        }
+    }
 
     public let engine: OverloadEngine
     public let healthKit: HealthKitManager
+    public let soundEngine: SoundEngine
     private let connectivity: WatchConnectivityBridge
     private let modelContext: ModelContext
     private var lastPersistedTimestamp: Date = .distantPast
@@ -30,12 +37,16 @@ public final class OverloadStore {
         config: OverloadConfig = .default,
         healthKit: HealthKitManager = HealthKitManager(),
         connectivity: WatchConnectivityBridge = WatchConnectivityBridge(),
+        soundEngine: SoundEngine? = nil,
         demoScene: DemoScene? = nil
     ) {
         self.modelContext = modelContext
         self.engine = OverloadEngine(config: config)
         self.healthKit = healthKit
         self.connectivity = connectivity
+        let resolvedSoundEngine = soundEngine ?? SoundEngine(suppressed: demoScene != nil)
+        self.soundEngine = resolvedSoundEngine
+        self.isSoundEnabled = resolvedSoundEngine.isSoundEnabled
 
         if let demoScene {
             let now = Date.now
@@ -61,14 +72,23 @@ public final class OverloadStore {
 
     // MARK: - Window Refresh, Lock-In & Recovery
 
+    public func playFeedback(_ event: FeedbackEvent) {
+        soundEngine.play(event)
+    }
+
     public func refreshState(at now: Date = .now) {
         var mutable = playerState
         let report = engine.refresh(state: &mutable, at: now)
-        if mutable != playerState {
+        let stateChanged = mutable != playerState
+        if stateChanged {
             playerState = mutable
             persistAndBroadcast(at: now)
         } else {
             publishWidgetSnapshot(at: now)
+        }
+
+        if stateChanged, let event = FeedbackMapper.event(for: report) {
+            soundEngine.play(event)
         }
 
         if let lostStat = report.lostLevelStats.first {
@@ -122,6 +142,7 @@ public final class OverloadStore {
         var mutable = playerState
         let outcome = engine.logStrengthSet(setRecord, to: &mutable, at: now)
         playerState = mutable
+        soundEngine.play(FeedbackMapper.event(for: outcome))
 
         if case .logged(let delta, let xp, let mult, let lockedIn, _, _) = outcome {
             let entry = PersistedWorkout(
@@ -152,6 +173,10 @@ public final class OverloadStore {
         var mutable = playerState
         let summary = engine.applyWorkout(workout, to: &mutable, at: now)
         playerState = mutable
+
+        if !workout.isBackfilled, let event = FeedbackMapper.event(for: summary) {
+            soundEngine.play(event)
+        }
 
         if summary.totalXPGained > 0 || summary.ringProgressDelta > 0 || workout.durationSeconds > 0 {
             let entry = PersistedWorkout(

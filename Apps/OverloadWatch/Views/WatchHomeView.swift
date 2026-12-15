@@ -85,6 +85,16 @@ struct WatchHomeView: View {
                             .tint(OverloadTheme.cardio)
                             .foregroundStyle(Color.black)
                         }
+
+                        Toggle(isOn: $store.isSoundEnabled) {
+                            Label("Sound Effects", systemImage: store.isSoundEnabled ? "speaker.wave.2.fill" : "speaker.slash.fill")
+                                .font(.system(.caption2, weight: .medium))
+                                .foregroundStyle(OverloadTheme.textSecondary)
+                        }
+                        .tint(OverloadTheme.cardio)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 6)
+                        .background(OverloadTheme.surface, in: RoundedRectangle(cornerRadius: 10))
                     }
                     .padding(.horizontal, 6)
                     .padding(.bottom, 12)

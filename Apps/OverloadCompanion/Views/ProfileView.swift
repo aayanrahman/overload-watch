@@ -195,6 +195,22 @@ struct ProfileView: View {
                 .tint(OverloadTheme.focus)
             }
 
+            Divider()
+                .overlay(OverloadTheme.border)
+
+            // Sound Effects Toggle (default on; respects Silent Mode)
+            Toggle(isOn: $store.isSoundEnabled) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Sound Effects")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(OverloadTheme.textPrimary)
+                    Text("Ring ticks, white-tick lock-in & level cues (respects Silent Mode).")
+                        .font(.caption)
+                        .foregroundStyle(OverloadTheme.textMuted)
+                }
+            }
+            .tint(OverloadTheme.cardio)
+
             if let msg = store.lastStatusMessage {
                 Text(msg)
                     .font(.caption)
