@@ -20,6 +20,8 @@ public final class OverloadStore {
     public private(set) var lastStatusMessage: String?
     /// Surfaced when missed-window decay drops a stat level ("Strength dropped a level").
     public var levelDropBannerMessage: String?
+    /// Surfaced when a window's one-time closing warning fires or an expired window resets its partial progress.
+    public var windowAlertMessage: String?
     /// Whether the user has completed or dismissed the initial Apple Health permissions onboarding screen.
     public var hasCompletedOnboarding: Bool {
         didSet {
@@ -138,9 +140,21 @@ public final class OverloadStore {
             soundEngine.play(event)
         }
 
+        if let closing = report.closingSoonStats.first {
+            windowAlertMessage = "\(closing.cardTitle) window closing. Finish a set to keep it."
+            if !isFilmingSandbox {
+                WindowNotificationScheduler.postClosingWarning(for: report.closingSoonStats)
+            }
+        }
+        if let missed = report.missedWindows.first {
+            windowAlertMessage = "\(missed.stat.cardTitle) window expired. Progress reset."
+        }
+
         if let lostStat = report.lostLevelStats.first {
             levelDropBannerMessage = "\(lostStat.displayName) — You dropped a level."
             lastStatusMessage = levelDropBannerMessage
+        } else if !report.missedWindows.isEmpty {
+            lastStatusMessage = windowAlertMessage
         } else if !report.abandonedUnbankedStats.isEmpty {
             lastStatusMessage = "Session unfinished — unbanked gains cleared."
         } else if let closing = report.closingSoonStats.first {

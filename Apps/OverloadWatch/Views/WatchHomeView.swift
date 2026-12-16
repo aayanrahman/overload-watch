@@ -30,6 +30,9 @@ struct WatchHomeView: View {
                         if let dropMsg = store.levelDropBannerMessage {
                             levelDropAlert(dropMsg)
                         }
+                        if let windowMsg = store.windowAlertMessage {
+                            windowAlert(windowMsg)
+                        }
 
                         // Three core stat cards: Strength, Cardio, Focus
                         ForEach(Stat.allCases) { stat in
@@ -141,7 +144,7 @@ struct WatchHomeView: View {
                 }
             }
             .sheet(isPresented: $showingFilmingPanel) {
-                FilmingDemoPanelView(controller: filming) {
+                FilmingDemoPanelView(controller: filming) { _ in
                     showingFilmingPanel = false
                 }
             }
@@ -242,18 +245,42 @@ struct WatchHomeView: View {
     }
 
     private func levelDropAlert(_ message: String) -> some View {
+        alertBanner(
+            message,
+            systemImage: "arrow.down.circle.fill",
+            tint: OverloadTheme.decay,
+            wash: OverloadTheme.decayWash,
+            onDismiss: { store.levelDropBannerMessage = nil }
+        )
+    }
+
+    private func windowAlert(_ message: String) -> some View {
+        alertBanner(
+            message,
+            systemImage: "clock.badge.exclamationmark",
+            tint: OverloadTheme.cardio,
+            wash: OverloadTheme.surfaceElevated,
+            onDismiss: { store.windowAlertMessage = nil }
+        )
+    }
+
+    private func alertBanner(
+        _ message: String,
+        systemImage: String,
+        tint: Color,
+        wash: Color,
+        onDismiss: @escaping () -> Void
+    ) -> some View {
         HStack(spacing: 6) {
-            Image(systemName: "arrow.down.circle.fill")
+            Image(systemName: systemImage)
                 .font(.caption)
-                .foregroundStyle(OverloadTheme.decay)
+                .foregroundStyle(tint)
             Text(message)
                 .font(.system(size: 10, weight: .semibold))
                 .foregroundStyle(OverloadTheme.textPrimary)
                 .lineLimit(2)
             Spacer()
-            Button {
-                store.levelDropBannerMessage = nil
-            } label: {
+            Button(action: onDismiss) {
                 Image(systemName: "xmark")
                     .font(.system(size: 9, weight: .bold))
                     .foregroundStyle(OverloadTheme.textMuted)
@@ -261,6 +288,6 @@ struct WatchHomeView: View {
             .buttonStyle(.plain)
         }
         .padding(8)
-        .background(OverloadTheme.decayWash, in: RoundedRectangle(cornerRadius: 10))
+        .background(wash, in: RoundedRectangle(cornerRadius: 10))
     }
 }
