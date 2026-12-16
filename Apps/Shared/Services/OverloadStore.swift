@@ -11,13 +11,22 @@ import WidgetKit
 @MainActor
 @Observable
 public final class OverloadStore {
+    private static let onboardingDefaultsKey = "overload.onboarding.healthPermissionsCompleted.v1"
+
     public private(set) var playerState: PlayerState
     public private(set) var recentWorkouts: [PersistedWorkout] = []
     public private(set) var isSyncingHealthKit: Bool = false
     public private(set) var lastBackfillSummary: BackfillSummary?
+    public private(set) var lastRecoveryBonusOutcome: DailyRecoveryBonusOutcome?
     public private(set) var lastStatusMessage: String?
     /// Surfaced when missed-window decay drops a stat level ("Strength dropped a level").
     public var levelDropBannerMessage: String?
+    /// Whether the user has completed or dismissed the initial Apple Health permissions onboarding screen.
+    public var hasCompletedOnboarding: Bool {
+        didSet {
+            UserDefaults.standard.set(hasCompletedOnboarding, forKey: Self.onboardingDefaultsKey)
+        }
+    }
     /// Persisted toggle for Overload's synthesized sound effects (default on; respects Silent Mode).
     public var isSoundEnabled: Bool {
         didSet {
@@ -25,28 +34,37 @@ public final class OverloadStore {
         }
     }
 
+    public var lastSyncedAt: Date? {
+        playerState.lastHealthSyncAt
+    }
+
     public let engine: OverloadEngine
-    public let healthKit: HealthKitManager
+    public let healthSync: HealthSyncService
     public let soundEngine: SoundEngine
     private let connectivity: WatchConnectivityBridge
     private let modelContext: ModelContext
     private var lastPersistedTimestamp: Date = .distantPast
+    private let isDemoMode: Bool
 
     public init(
         modelContext: ModelContext,
         config: OverloadConfig = .default,
-        healthKit: HealthKitManager = HealthKitManager(),
+        healthSync: HealthSyncService = HealthSyncService(),
         connectivity: WatchConnectivityBridge = WatchConnectivityBridge(),
         soundEngine: SoundEngine? = nil,
         demoScene: DemoScene? = nil
     ) {
         self.modelContext = modelContext
         self.engine = OverloadEngine(config: config)
-        self.healthKit = healthKit
+        self.healthSync = healthSync
         self.connectivity = connectivity
+        self.isDemoMode = demoScene != nil
         let resolvedSoundEngine = soundEngine ?? SoundEngine(suppressed: demoScene != nil)
         self.soundEngine = resolvedSoundEngine
         self.isSoundEnabled = resolvedSoundEngine.isSoundEnabled
+        self.hasCompletedOnboarding = demoScene != nil
+            ? true
+            : UserDefaults.standard.bool(forKey: Self.onboardingDefaultsKey)
 
         if let demoScene {
             let now = Date.now
@@ -70,10 +88,31 @@ public final class OverloadStore {
         self.connectivity.activate()
     }
 
+    // MARK: - Onboarding & Observers
+
+    public func completeOnboarding(connectHealthKit: Bool) async {
+        hasCompletedOnboarding = true
+        guard connectHealthKit, !isDemoMode else { return }
+        await requestHealthKitAuthorization()
+        startHealthObservers()
+        await syncNow(fullBackfillDays: nil)
+    }
+
+    public func startHealthObservers() {
+        guard !isDemoMode else { return }
+        healthSync.startObserving { [weak self] in
+            await self?.syncNow(fullBackfillDays: nil)
+        }
+    }
+
     // MARK: - Window Refresh, Lock-In & Recovery
 
     public func playFeedback(_ event: FeedbackEvent) {
         soundEngine.play(event)
+    }
+
+    public func suggestedStrengthSplit(at now: Date = .now) -> SplitSuggestion {
+        engine.suggestedStrengthSplit(state: playerState, at: now)
     }
 
     public func refreshState(at now: Date = .now) {
@@ -203,74 +242,148 @@ public final class OverloadStore {
         return summary
     }
 
-    // MARK: - HealthKit Authorization & Backfill
+    // MARK: - Unified Apple Health Sync (Anchored + Recovery Biometrics)
 
     public func requestHealthKitAuthorization() async {
+        guard !isDemoMode else { return }
         do {
-            try await healthKit.requestAuthorization()
+            try await healthSync.requestAuthorization()
         } catch {
             lastStatusMessage = "HealthKit error: \(error.localizedDescription)"
         }
     }
 
-    public func backfillFromHealthKit(days: Int = 30) async {
-        guard !isSyncingHealthKit else { return }
+    /// Runs an incremental anchored sync (or a full trailing `fullBackfillDays` backfill),
+    /// auto-crediting new workouts/mindful sessions and updating 14-day Focus recovery baselines.
+    public func syncNow(fullBackfillDays: Int? = nil) async {
+        guard !isDemoMode, !isSyncingHealthKit else { return }
         isSyncingHealthKit = true
         defer { isSyncingHealthKit = false }
 
         do {
-            try await healthKit.requestAuthorization()
-            let records = try await healthKit.fetchRecentWorkouts(days: days)
-            let now = Date.now
-
-            var mutable = playerState
-            let existingIDs = mutable.processedHealthKitUUIDs
-            let summary = engine.backfillWorkouts(records, into: &mutable, at: now)
-            playerState = mutable
-            lastBackfillSummary = summary
-
-            for record in records {
-                if let hkID = record.healthKitUUID, existingIDs.contains(hkID) {
-                    continue
-                }
-                let profile = engine.config.profile(for: record.activity)
-                let est = engine.estimateLiveGain(
-                    activity: record.activity,
-                    durationSeconds: record.durationSeconds,
-                    activeCalories: record.activeCalories,
-                    averageHeartRate: record.averageHeartRate,
-                    state: PlayerState.fresh(config: engine.config)
-                )
-                let entry = PersistedWorkout(
-                    workoutID: record.id,
-                    healthKitUUID: record.healthKitUUID,
-                    activityRaw: record.activity.rawValue,
-                    primaryStatRaw: profile.primaryStat.rawValue,
-                    startedAt: record.startedAt,
-                    endedAt: record.endedAt,
-                    activeCalories: record.activeCalories,
-                    distanceMeters: record.distanceMeters,
-                    averageHeartRate: record.averageHeartRate,
-                    ringProgressDelta: est.estimatedRingDelta,
-                    totalXPGained: est.estimatedXP * engine.config.backfillXPMultiplier,
-                    overloadMultiplier: 1.0,
-                    windowLockedIn: false,
-                    isBackfilled: true
-                )
-                modelContext.insert(entry)
+            try await healthSync.requestAuthorization()
+            let maxHR = engine.config.recovery.estimatedMaxHeartRate
+            let records: [WorkoutRecord]
+            if let days = fullBackfillDays {
+                records = try await healthSync.fetchRecentWorkouts(days: days, estimatedMaxHeartRate: maxHR)
+            } else {
+                records = try await healthSync.fetchAnchoredUpdates(initialDays: 30, estimatedMaxHeartRate: maxHR)
             }
 
+            let now = Date.now
+            var mutable = playerState
+            let existingIDs = mutable.processedHealthKitUUIDs
+
+            var newlyImportedCount = 0
+            var totalGainedXP = 0.0
+            var latestLiveFeedback: FeedbackEvent?
+
+            if fullBackfillDays != nil || records.allSatisfy(\.isBackfilled) {
+                let summary = engine.backfillWorkouts(records, into: &mutable, at: now)
+                lastBackfillSummary = summary
+                newlyImportedCount = summary.importedCount
+                totalGainedXP = summary.totalXPGained
+
+                for record in records {
+                    if let hkID = record.healthKitUUID, existingIDs.contains(hkID) {
+                        continue
+                    }
+                    let profile = engine.config.profile(for: record.activity)
+                    let est = engine.estimateLiveGain(
+                        activity: record.activity,
+                        durationSeconds: record.durationSeconds,
+                        activeCalories: record.activeCalories,
+                        averageHeartRate: record.averageHeartRate,
+                        state: PlayerState.fresh(config: engine.config)
+                    )
+                    let entry = PersistedWorkout(
+                        workoutID: record.id,
+                        healthKitUUID: record.healthKitUUID,
+                        activityRaw: record.activity.rawValue,
+                        primaryStatRaw: profile.primaryStat.rawValue,
+                        startedAt: record.startedAt,
+                        endedAt: record.endedAt,
+                        activeCalories: record.activeCalories,
+                        distanceMeters: record.distanceMeters,
+                        averageHeartRate: record.averageHeartRate,
+                        ringProgressDelta: est.estimatedRingDelta,
+                        totalXPGained: est.estimatedXP * engine.config.backfillXPMultiplier,
+                        overloadMultiplier: 1.0,
+                        windowLockedIn: false,
+                        isBackfilled: record.isBackfilled
+                    )
+                    modelContext.insert(entry)
+                }
+            } else {
+                // Live incremental workouts detected via observer/anchored query (e.g. Apple Workout app run)
+                for record in records {
+                    if let hkID = record.healthKitUUID, mutable.processedHealthKitUUIDs.contains(hkID) {
+                        continue
+                    }
+                    let summary = engine.applyWorkout(record, to: &mutable, at: record.endedAt)
+                    newlyImportedCount += 1
+                    totalGainedXP += summary.totalXPGained
+                    if let ev = FeedbackMapper.event(for: summary) {
+                        latestLiveFeedback = ev
+                    }
+                    let entry = PersistedWorkout(
+                        workoutID: record.id,
+                        healthKitUUID: record.healthKitUUID,
+                        activityRaw: record.activity.rawValue,
+                        primaryStatRaw: summary.primaryStat.rawValue,
+                        startedAt: record.startedAt,
+                        endedAt: record.endedAt,
+                        activeCalories: record.activeCalories,
+                        distanceMeters: record.distanceMeters,
+                        averageHeartRate: record.averageHeartRate,
+                        ringProgressDelta: summary.ringProgressDelta,
+                        totalXPGained: summary.totalXPGained,
+                        overloadMultiplier: summary.overloadMultiplier,
+                        windowLockedIn: summary.windowLockedIn,
+                        isBackfilled: false
+                    )
+                    modelContext.insert(entry)
+                }
+            }
+
+            // Fetch 14-day Focus recovery biometrics (Resting HR, HRV SDNN, Respiratory Rate, Sleep)
+            var recoveryAwarded = false
+            if let snapshot = await healthSync.fetchRecoverySnapshot(windowDays: engine.config.recovery.baselineWindowDays) {
+                let outcome = engine.applyRecoverySnapshot(snapshot, to: &mutable, at: now)
+                lastRecoveryBonusOutcome = outcome
+                if outcome.awarded {
+                    recoveryAwarded = true
+                    totalGainedXP += outcome.xpGained
+                }
+            }
+
+            mutable.lastHealthSyncAt = now
+            playerState = mutable
             persistAndBroadcast(at: now)
             reloadRecentWorkouts()
 
-            if summary.importedCount > 0 {
-                lastStatusMessage = "Synced \(summary.importedCount) workout\(summary.importedCount == 1 ? "" : "s") (+\(Int(summary.totalXPGained)) XP)"
+            if let ev = latestLiveFeedback {
+                soundEngine.play(ev)
+            } else if recoveryAwarded {
+                soundEngine.play(.focusGain)
+            }
+
+            if newlyImportedCount > 0 && recoveryAwarded {
+                lastStatusMessage = "Synced \(newlyImportedCount) session\(newlyImportedCount == 1 ? "" : "s") + Focus recovery bonus (+\(Int(totalGainedXP)) XP)"
+            } else if newlyImportedCount > 0 {
+                lastStatusMessage = "Synced \(newlyImportedCount) session\(newlyImportedCount == 1 ? "" : "s") (+\(Int(totalGainedXP)) XP)"
+            } else if recoveryAwarded {
+                lastStatusMessage = "Daily Focus recovery bonus earned (+\(Int(totalGainedXP)) XP)"
             } else {
-                lastStatusMessage = "All recent HealthKit sessions already synced."
+                lastStatusMessage = "Up to date with Apple Health."
             }
         } catch {
-            lastStatusMessage = "Backfill failed: \(error.localizedDescription)"
+            lastStatusMessage = "Sync failed: \(error.localizedDescription)"
         }
+    }
+
+    public func backfillFromHealthKit(days: Int = 30) async {
+        await syncNow(fullBackfillDays: days)
     }
 
     // MARK: - Simulator Testing Helpers
@@ -278,13 +391,20 @@ public final class OverloadStore {
     public func logSimulatedWorkout(activity: ActivityType, durationMinutes: Double = 24) -> WorkoutRewardSummary {
         let now = Date.now
         let start = now.addingTimeInterval(-durationMinutes * 60)
+        let isFocus = activity.primaryStat == .focus
         let record = WorkoutRecord(
             activity: activity,
             startedAt: start,
             endedAt: now,
-            activeCalories: durationMinutes * 10.5,
+            activeCalories: isFocus ? durationMinutes * 1.4 : durationMinutes * 10.5,
             distanceMeters: activity == .running || activity == .cycling ? durationMinutes * 165 : 0,
-            averageHeartRate: activity.primaryStat == .focus ? nil : 158,
+            averageHeartRate: isFocus ? 68 : 158,
+            muscleSplit: activity.primaryStat == .strength ? suggestedStrengthSplit(at: now).recommended : nil,
+            heartRateZones: activity.primaryStat == .cardio
+                ? HeartRateZoneBreakdown(zone2Seconds: durationMinutes * 24, zone3Seconds: durationMinutes * 36)
+                : nil,
+            startHeartRate: isFocus ? 76 : nil,
+            endHeartRate: isFocus ? 66 : nil,
             isBackfilled: false
         )
         return recordCompletedWorkout(record, at: now)

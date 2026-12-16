@@ -4,6 +4,7 @@ import Observation
 import OverloadCore
 
 /// Live watchOS workout session manager backed by `HKWorkoutSession` and `HKLiveWorkoutBuilder`.
+/// Supports Strength muscle-group split metadata, Cardio HR Zone 2+ sample collection, and Focus stress-drop HR tracking.
 @MainActor
 @Observable
 public final class LiveWorkoutManager {
@@ -17,12 +18,15 @@ public final class LiveWorkoutManager {
 
     public private(set) var phase: Phase = .idle
     public private(set) var activity: ActivityType?
+    public private(set) var muscleSplit: MuscleSplit?
     public private(set) var startedAt: Date?
     public private(set) var elapsedSeconds: TimeInterval = 0
     public private(set) var heartRateBPM: Double = 0
+    public private(set) var startHeartRateBPM: Double?
     public private(set) var averageHeartRateBPM: Double?
     public private(set) var activeCalories: Double = 0
     public private(set) var distanceMeters: Double = 0
+    public private(set) var liveLoggedSets: [StrengthSetRecord] = []
     public private(set) var isUsingSimulatorFallback: Bool = false
     public private(set) var errorMessage: String?
 
@@ -33,21 +37,26 @@ public final class LiveWorkoutManager {
     private var timerTask: Task<Void, Never>?
     private var accumulatedPausedSeconds: TimeInterval = 0
     private var pauseStartedAt: Date?
+    private var heartRateSamples: [HeartRateSample] = []
 
     public init(healthStore: HKHealthStore) {
         self.healthStore = healthStore
     }
 
-    public func start(activity: ActivityType) async {
+    public func start(activity: ActivityType, muscleSplit: MuscleSplit? = nil) async {
         guard phase == .idle else { return }
         self.activity = activity
+        self.muscleSplit = muscleSplit
         self.phase = .starting
         self.errorMessage = nil
         self.elapsedSeconds = 0
         self.heartRateBPM = 0
+        self.startHeartRateBPM = nil
         self.averageHeartRateBPM = nil
         self.activeCalories = 0
         self.distanceMeters = 0
+        self.liveLoggedSets = []
+        self.heartRateSamples = []
         self.accumulatedPausedSeconds = 0
         self.pauseStartedAt = nil
         self.isUsingSimulatorFallback = false
@@ -56,8 +65,8 @@ public final class LiveWorkoutManager {
         self.startedAt = startDate
 
         let configuration = HKWorkoutConfiguration()
-        configuration.activityType = HealthKitManager.hkActivityType(for: activity)
-        configuration.locationType = HealthKitManager.hkLocationType(for: activity)
+        configuration.activityType = HealthSyncService.hkActivityType(for: activity)
+        configuration.locationType = HealthSyncService.hkLocationType(for: activity)
 
         do {
             let hkSession = try HKWorkoutSession(healthStore: healthStore, configuration: configuration)
@@ -70,7 +79,13 @@ public final class LiveWorkoutManager {
             let proxy = WorkoutDelegateProxy()
             proxy.onMetricsUpdate = { [weak self] hr, avgHR, calories, distance in
                 guard let self else { return }
-                if let hr { self.heartRateBPM = hr }
+                if let hr, hr > 0 {
+                    self.heartRateBPM = hr
+                    if self.startHeartRateBPM == nil {
+                        self.startHeartRateBPM = hr
+                    }
+                    self.heartRateSamples.append(HeartRateSample(bpm: hr, timestamp: .now))
+                }
                 if let avgHR { self.averageHeartRateBPM = avgHR }
                 if let calories { self.activeCalories = calories }
                 if let distance { self.distanceMeters = distance }
@@ -111,6 +126,10 @@ public final class LiveWorkoutManager {
         }
     }
 
+    public func recordLiveSet(_ setRecord: StrengthSetRecord) {
+        liveLoggedSets.append(setRecord)
+    }
+
     public func togglePause() {
         switch phase {
         case .running:
@@ -131,8 +150,8 @@ public final class LiveWorkoutManager {
         }
     }
 
-    /// Ends the active workout, saves it to HealthKit if available, and returns a `WorkoutRecord`.
-    public func endWorkout() async -> WorkoutRecord? {
+    /// Ends the active workout, saves it to HealthKit with optional split metadata, and returns a `WorkoutRecord`.
+    public func endWorkout(estimatedMaxHeartRate: Double = 190) async -> WorkoutRecord? {
         guard let activity, let startDate = startedAt else {
             reset()
             return nil
@@ -149,6 +168,11 @@ public final class LiveWorkoutManager {
         if let session, let builder {
             session.end()
             do {
+                if let split = muscleSplit {
+                    try await builder.addMetadata([
+                        MuscleSplit.healthKitMetadataKey: split.rawValue,
+                    ])
+                }
                 try await builder.endCollection(at: endDate)
                 let finished = try await builder.finishWorkout()
                 savedHealthKitUUID = finished?.uuid
@@ -158,6 +182,19 @@ public final class LiveWorkoutManager {
         }
 
         let effectiveEnd = startDate.addingTimeInterval(max(1, elapsedSeconds))
+        let zoneBreakdown: HeartRateZoneBreakdown?
+        if activity.primaryStat == .cardio && !heartRateSamples.isEmpty {
+            zoneBreakdown = HeartRateZoneScorer.breakdown(
+                samples: heartRateSamples,
+                workoutStart: startDate,
+                workoutEnd: effectiveEnd,
+                maxHeartRate: estimatedMaxHeartRate
+            )
+        } else {
+            zoneBreakdown = nil
+        }
+
+        let endHR = heartRateBPM > 0 ? heartRateBPM : nil
         let record = WorkoutRecord(
             healthKitUUID: savedHealthKitUUID,
             activity: activity,
@@ -165,7 +202,13 @@ public final class LiveWorkoutManager {
             endedAt: effectiveEnd,
             activeCalories: activeCalories,
             distanceMeters: distanceMeters,
-            averageHeartRate: averageHeartRateBPM ?? (heartRateBPM > 0 ? heartRateBPM : nil),
+            averageHeartRate: averageHeartRateBPM ?? endHR,
+            loggedSets: liveLoggedSets,
+            muscleSplit: muscleSplit,
+            heartRateZones: zoneBreakdown,
+            startHeartRate: startHeartRateBPM,
+            endHeartRate: endHR,
+            setsAlreadyCreditedLive: !liveLoggedSets.isEmpty,
             isBackfilled: false
         )
 
@@ -191,11 +234,28 @@ public final class LiveWorkoutManager {
                     let raw = Date.now.timeIntervalSince(startedAt) - self.accumulatedPausedSeconds
                     self.elapsedSeconds = max(0, raw)
 
-                    // Provide gentle synthetic calorie progression only when running in fallback mode
+                    // Provide gentle synthetic biometric progression only when running in Simulator fallback mode
                     if self.isUsingSimulatorFallback {
-                        self.heartRateBPM = 148
-                        self.averageHeartRateBPM = 148
-                        self.activeCalories = (self.elapsedSeconds / 60.0) * 9.5
+                        let isFocus = self.activity?.primaryStat == .focus
+                        let syntheticHR: Double
+                        if isFocus {
+                            // Gentle stress-drop curve from 76 BPM down toward 66 BPM
+                            let drop = min(10.0, (self.elapsedSeconds / 180.0) * 10.0)
+                            syntheticHR = 76.0 - drop
+                        } else if self.activity?.primaryStat == .strength {
+                            syntheticHR = 126
+                        } else {
+                            syntheticHR = 150
+                        }
+                        self.heartRateBPM = syntheticHR
+                        if self.startHeartRateBPM == nil {
+                            self.startHeartRateBPM = syntheticHR
+                        }
+                        self.averageHeartRateBPM = syntheticHR
+                        if Int(self.elapsedSeconds) % 5 == 0 {
+                            self.heartRateSamples.append(HeartRateSample(bpm: syntheticHR, timestamp: .now))
+                        }
+                        self.activeCalories = (self.elapsedSeconds / 60.0) * (isFocus ? 1.4 : 9.5)
                         if self.activity == .running || self.activity == .cycling || self.activity == .walking {
                             self.distanceMeters = (self.elapsedSeconds / 60.0) * 140
                         }
@@ -212,12 +272,16 @@ public final class LiveWorkoutManager {
         builder = nil
         delegateProxy = nil
         activity = nil
+        muscleSplit = nil
         startedAt = nil
         elapsedSeconds = 0
         heartRateBPM = 0
+        startHeartRateBPM = nil
         averageHeartRateBPM = nil
         activeCalories = 0
         distanceMeters = 0
+        liveLoggedSets = []
+        heartRateSamples = []
         accumulatedPausedSeconds = 0
         pauseStartedAt = nil
         isUsingSimulatorFallback = false

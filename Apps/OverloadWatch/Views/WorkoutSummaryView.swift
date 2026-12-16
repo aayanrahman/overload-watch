@@ -96,6 +96,26 @@ struct WorkoutSummaryView: View {
                         .background(OverloadTheme.warningWash, in: RoundedRectangle(cornerRadius: 10))
                 }
 
+                if let stressDrop = summary.stressDropBonus {
+                    HStack(spacing: 6) {
+                        Image(systemName: "arrow.down.heart.fill")
+                            .font(.caption2)
+                            .foregroundStyle(OverloadTheme.healthy)
+                        Text("Stress drop −\(Int(stressDrop.dropBPM.rounded())) BPM (+\(Int((stressDrop.focusProgressBonus * 100).rounded()))% Focus)")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(OverloadTheme.healthy)
+                        Spacer()
+                    }
+                    .padding(8)
+                    .background(OverloadTheme.focusWash, in: RoundedRectangle(cornerRadius: 10))
+                }
+
+                if let split = summary.workout.muscleSplit {
+                    Text("\(split.displayName) split saved to Apple Health")
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(OverloadTheme.strength)
+                }
+
                 if summary.hitActivityWindowCap {
                     Text("Heavy bag gains capped for this window — switch cardio to finish.")
                         .font(.system(size: 10, weight: .medium))
