@@ -6,10 +6,12 @@ import SwiftUI
 struct WatchHomeView: View {
     @Bindable var store: OverloadStore
     @Bindable var workoutManager: LiveWorkoutManager
+    let filming: FilmingDemoController
 
     @State private var pickerStatFilter: Stat?
     @State private var loggerInitialSplit: MuscleSplit?
     @State private var showingActivityPicker = false
+    @State private var showingFilmingPanel = false
     @State private var showingStrengthLogger = false
     @State private var showingLiveWorkout = false
     @State private var latestSummary: WorkoutRewardSummary?
@@ -89,34 +91,36 @@ struct WatchHomeView: View {
                             .foregroundStyle(Color.black)
                         }
 
-                        // Sync Now & Last Synced
-                        Button {
-                            Task {
-                                await store.syncNow()
-                            }
-                        } label: {
-                            HStack(spacing: 6) {
-                                Image(systemName: "arrow.triangle.2.circlepath")
-                                    .font(.caption2)
-                                    .foregroundStyle(OverloadTheme.cardio)
-                                VStack(alignment: .leading, spacing: 1) {
-                                    Text(store.isSyncingHealthKit ? "Syncing Health..." : "Sync Now")
-                                        .font(.system(.caption2, weight: .semibold))
-                                        .foregroundStyle(OverloadTheme.textPrimary)
-                                    if let syncedAt = store.lastSyncedAt {
-                                        Text("Synced \(syncedAt.formatted(.relative(presentation: .named)))")
-                                            .font(.system(size: 8))
-                                            .foregroundStyle(OverloadTheme.textMuted)
-                                    }
+                        if !store.isFilmingSandbox {
+                            // Sync Now & Last Synced
+                            Button {
+                                Task {
+                                    await store.syncNow()
                                 }
-                                Spacer()
+                            } label: {
+                                HStack(spacing: 6) {
+                                    Image(systemName: "arrow.triangle.2.circlepath")
+                                        .font(.caption2)
+                                        .foregroundStyle(OverloadTheme.cardio)
+                                    VStack(alignment: .leading, spacing: 1) {
+                                        Text(store.isSyncingHealthKit ? "Syncing Health..." : "Sync Now")
+                                            .font(.system(.caption2, weight: .semibold))
+                                            .foregroundStyle(OverloadTheme.textPrimary)
+                                        if let syncedAt = store.lastSyncedAt {
+                                            Text("Synced \(syncedAt.formatted(.relative(presentation: .named)))")
+                                                .font(.system(size: 8))
+                                                .foregroundStyle(OverloadTheme.textMuted)
+                                        }
+                                    }
+                                    Spacer()
+                                }
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 6)
+                                .background(OverloadTheme.surface, in: RoundedRectangle(cornerRadius: 10))
                             }
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 6)
-                            .background(OverloadTheme.surface, in: RoundedRectangle(cornerRadius: 10))
+                            .buttonStyle(.plain)
+                            .disabled(store.isSyncingHealthKit)
                         }
-                        .buttonStyle(.plain)
-                        .disabled(store.isSyncingHealthKit)
 
                         Toggle(isOn: $store.isSoundEnabled) {
                             Label("Sound Effects", systemImage: store.isSoundEnabled ? "speaker.wave.2.fill" : "speaker.slash.fill")
@@ -134,6 +138,11 @@ struct WatchHomeView: View {
                 .background(OverloadTheme.background)
                 .onChange(of: Int(now.timeIntervalSince1970) / 30) { _, _ in
                     store.refreshState(at: now)
+                }
+            }
+            .sheet(isPresented: $showingFilmingPanel) {
+                FilmingDemoPanelView(controller: filming) {
+                    showingFilmingPanel = false
                 }
             }
             .sheet(isPresented: $showingStrengthLogger) {
@@ -177,6 +186,10 @@ struct WatchHomeView: View {
     }
 
     private func launchLiveWorkout(_ activity: ActivityType, muscleSplit: MuscleSplit? = nil) {
+        if store.isFilmingSandbox {
+            latestSummary = store.logSimulatedWorkout(activity: activity)
+            return
+        }
         Task {
             await store.requestHealthKitAuthorization()
             await workoutManager.start(activity: activity, muscleSplit: muscleSplit)
@@ -193,6 +206,11 @@ struct WatchHomeView: View {
                 Text(readiness.displayTitle)
                     .font(.system(size: 10, weight: .medium))
                     .foregroundStyle(OverloadTheme.color(for: readiness))
+            }
+            .contentShape(Rectangle())
+            .onLongPressGesture(minimumDuration: 2) {
+                WatchHaptics.tap()
+                showingFilmingPanel = true
             }
 
             Spacer()

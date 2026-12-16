@@ -64,6 +64,21 @@ public struct WindowScheduleConfig: Codable, Sendable, Equatable, Hashable {
     }
 }
 
+extension WindowScheduleConfig {
+    /// Filming demo timing skips the 60-second product floors so scenes can run a 10-second cooldown.
+    init(filmingDemoTimingFrom base: WindowScheduleConfig, windowDurationSeconds: TimeInterval, cooldownSeconds: TimeInterval, closingWarningSeconds: TimeInterval) {
+        self.windowProgressCap = base.windowProgressCap
+        self.windowDurationSeconds = windowDurationSeconds
+        self.closingWarningSeconds = min(max(0, closingWarningSeconds), windowDurationSeconds)
+        self.cooldownAfterCompletionSeconds = cooldownSeconds
+        self.proteinRecoveryReductionFraction = base.proteinRecoveryReductionFraction
+        self.minimumCooldownFloorSeconds = min(base.minimumCooldownFloorSeconds, cooldownSeconds)
+        self.activeWindowXPMultiplier = base.activeWindowXPMultiplier
+        self.windowLockInBonusXP = base.windowLockInBonusXP
+        self.distinctStrengthExercisesPerWindow = base.distinctStrengthExercisesPerWindow
+    }
+}
+
 /// Progressive overload and diminishing-returns scaling configuration.
 public struct ProgressiveOverloadConfig: Codable, Sendable, Equatable, Hashable {
     /// Additional target effort required per stat level above 1 (e.g. 0.22 = +22% per level).
@@ -238,6 +253,27 @@ public struct OverloadConfig: Codable, Sendable, Equatable {
     public let heartRateIntensityCeiling: Double
     public let maxHeartRateIntensityBonus: Double
     public let backfillXPMultiplier: Double
+
+    public func replacingWindowSchedule(_ schedule: WindowScheduleConfig) -> OverloadConfig {
+        OverloadConfig(
+            schemaVersion: schemaVersion,
+            defaultMaxStatLevel: defaultMaxStatLevel,
+            peakMaxStatLevel: peakMaxStatLevel,
+            playerLevelCurve: playerLevelCurve,
+            ranks: ranks,
+            activityProfiles: activityProfiles,
+            windowSchedule: schedule,
+            progressiveOverload: progressiveOverload,
+            decay: decay,
+            streak: streak,
+            recovery: recovery,
+            achievements: achievements,
+            heartRateIntensityFloor: heartRateIntensityFloor,
+            heartRateIntensityCeiling: heartRateIntensityCeiling,
+            maxHeartRateIntensityBonus: maxHeartRateIntensityBonus,
+            backfillXPMultiplier: backfillXPMultiplier
+        )
+    }
 
     public init(
         schemaVersion: Int = 3,

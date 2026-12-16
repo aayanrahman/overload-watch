@@ -8,6 +8,7 @@ struct OverloadWatchApp: App {
     private let demoScene: DemoScene?
     @State private var store: OverloadStore
     @State private var workoutManager: LiveWorkoutManager
+    @State private var filming: FilmingDemoController
     @Environment(\.scenePhase) private var scenePhase
 
     init() {
@@ -25,6 +26,7 @@ struct OverloadWatchApp: App {
         self.demoScene = activeDemo
         self._store = State(initialValue: overloadStore)
         self._workoutManager = State(initialValue: liveManager)
+        self._filming = State(initialValue: FilmingDemoController(soundEngine: overloadStore.soundEngine))
     }
 
     var body: some Scene {
@@ -54,8 +56,9 @@ struct OverloadWatchApp: App {
                     )
                 } else {
                     WatchHomeView(
-                        store: store,
-                        workoutManager: workoutManager
+                        store: filming.activeStore(real: store),
+                        workoutManager: workoutManager,
+                        filming: filming
                     )
                 }
             }
