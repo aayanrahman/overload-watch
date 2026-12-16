@@ -5,30 +5,39 @@ import WidgetKit
 struct OverloadWidgetEntry: TimelineEntry {
     let date: Date
     let snapshot: WidgetSnapshot
+    let isPlaceholder: Bool
 }
 
 struct OverloadWidgetProvider: TimelineProvider {
     func placeholder(in context: Context) -> OverloadWidgetEntry {
-        OverloadWidgetEntry(date: .now, snapshot: .placeholder)
+        OverloadWidgetEntry(date: .now, snapshot: .placeholder, isPlaceholder: true)
     }
 
     func getSnapshot(in context: Context, completion: @escaping (OverloadWidgetEntry) -> Void) {
-        let snapshot = WidgetSnapshotStore.load() ?? .placeholder
-        completion(OverloadWidgetEntry(date: .now, snapshot: snapshot))
+        if let live = WidgetSnapshotStore.load() {
+            completion(OverloadWidgetEntry(date: .now, snapshot: live, isPlaceholder: false))
+        } else {
+            completion(OverloadWidgetEntry(date: .now, snapshot: .placeholder, isPlaceholder: true))
+        }
     }
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<OverloadWidgetEntry>) -> Void) {
         let now = Date.now
-        let snapshot = WidgetSnapshotStore.load() ?? .placeholder
+        guard let live = WidgetSnapshotStore.load() else {
+            let entry = OverloadWidgetEntry(date: now, snapshot: .placeholder, isPlaceholder: true)
+            let nextRefresh = now.addingTimeInterval(60 * 60)
+            completion(Timeline(entries: [entry], policy: .after(nextRefresh)))
+            return
+        }
 
         var keyDates: [Date] = [now]
-        for statSnap in snapshot.stats {
+        for statSnap in live.stats {
             if let exp = statSnap.windowExpiresAt, exp > now { keyDates.append(exp) }
             if let cd = statSnap.cooldownEndsAt, cd > now { keyDates.append(cd) }
         }
 
         let sortedDates = Array(Set(keyDates)).sorted()
-        let entries = sortedDates.map { OverloadWidgetEntry(date: $0, snapshot: snapshot) }
+        let entries = sortedDates.map { OverloadWidgetEntry(date: $0, snapshot: live, isPlaceholder: false) }
         let nextRefresh = sortedDates.first(where: { $0 > now }) ?? now.addingTimeInterval(30 * 60)
 
         completion(Timeline(entries: entries, policy: .after(nextRefresh)))
@@ -103,7 +112,16 @@ struct OverloadComplicationView: View {
                 Spacer(minLength: 0)
             }
 
-            if let urgent {
+            if entry.isPlaceholder {
+                HStack(spacing: 4) {
+                    Image(systemName: "applewatch")
+                        .font(.system(size: 9))
+                        .foregroundStyle(OverloadTheme.textSecondary)
+                    Text("Preview · Open app")
+                        .font(.system(size: 9))
+                        .foregroundStyle(OverloadTheme.textSecondary)
+                }
+            } else if let urgent {
                 let accent = OverloadTheme.color(for: urgent.stat)
                 let fraction = urgent.openTimeFraction(at: entry.date)
                 HStack(spacing: 4) {

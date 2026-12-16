@@ -213,21 +213,36 @@ public struct WidgetSnapshot: Codable, Sendable, Equatable {
     }
 }
 
-/// Reads and writes `WidgetSnapshot` to shared App Group UserDefaults (with `.standard` fallback).
+/// Reads and writes `WidgetSnapshot` to shared App Group UserDefaults when App Groups are enabled.
+/// On a free Personal Team (no App Groups entitlement), `isAppGroupAvailable` is `false`:
+/// `save` is a no-op and `load` returns `nil`, so WidgetKit falls back cleanly to `.placeholder`
+/// and automatically switches to live data once a paid team enables App Groups.
 public enum WidgetSnapshotStore {
     private static let key = "overload.widget.snapshot.v2"
 
-    private static var defaults: UserDefaults {
-        UserDefaults(suiteName: AppIdentifiers.appGroupID) ?? .standard
+    /// True only when the shared App Group container is entitled and reachable.
+    public static var isAppGroupAvailable: Bool {
+        FileManager.default.containerURL(
+            forSecurityApplicationGroupIdentifier: AppIdentifiers.appGroupID
+        ) != nil
+    }
+
+    private static var sharedDefaults: UserDefaults? {
+        guard isAppGroupAvailable else { return nil }
+        return UserDefaults(suiteName: AppIdentifiers.appGroupID)
     }
 
     public static func save(_ snapshot: WidgetSnapshot) {
-        guard let data = try? JSONEncoder().encode(snapshot) else { return }
+        guard let defaults = sharedDefaults,
+              let data = try? JSONEncoder().encode(snapshot)
+        else { return }
         defaults.set(data, forKey: key)
     }
 
     public static func load() -> WidgetSnapshot? {
-        guard let data = defaults.data(forKey: key) else { return nil }
+        guard let defaults = sharedDefaults,
+              let data = defaults.data(forKey: key)
+        else { return nil }
         return try? JSONDecoder().decode(WidgetSnapshot.self, from: data)
     }
 }
