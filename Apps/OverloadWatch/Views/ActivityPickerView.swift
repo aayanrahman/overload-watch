@@ -11,7 +11,7 @@ struct ActivityPickerView: View {
         if let statFilter {
             return ActivityType.activities(for: statFilter).filter { $0 != .breathing }
         }
-        return ActivityType.allCases.filter { $0 != .breathing }
+        return ActivityType.allCases.filter { $0 != .breathing && !$0.isImportOnly }
     }
 
     var body: some View {

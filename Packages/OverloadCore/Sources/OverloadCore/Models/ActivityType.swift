@@ -12,6 +12,8 @@ public enum ActivityType: String, CaseIterable, Codable, Sendable, Hashable, Ide
     case hiit
     case elliptical
     case stairClimbing
+    /// Any other Apple Health workout. Import-only: capped per window and hidden from the pickers.
+    case otherWorkout
 
     // Strength (Health & Muscle)
     case strengthTraining
@@ -36,6 +38,7 @@ public enum ActivityType: String, CaseIterable, Codable, Sendable, Hashable, Ide
         case .hiit: "HIIT"
         case .elliptical: "Elliptical"
         case .stairClimbing: "Stairs"
+        case .otherWorkout: "Other Workout"
         case .strengthTraining: "Strength Sets"
         case .functionalStrength: "Functional Strength"
         case .breathing: "Guided Breathing"
@@ -47,7 +50,7 @@ public enum ActivityType: String, CaseIterable, Codable, Sendable, Hashable, Ide
 
     public var primaryStat: Stat {
         switch self {
-        case .running, .walking, .cycling, .swimming, .boxing, .rowing, .hiit, .elliptical, .stairClimbing:
+        case .running, .walking, .cycling, .swimming, .boxing, .rowing, .hiit, .elliptical, .stairClimbing, .otherWorkout:
             .cardio
         case .strengthTraining, .functionalStrength:
             .strength
@@ -67,6 +70,7 @@ public enum ActivityType: String, CaseIterable, Codable, Sendable, Hashable, Ide
         case .hiit: "figure.highintensity.intervaltraining"
         case .elliptical: "figure.elliptical"
         case .stairClimbing: "figure.stair.stepper"
+        case .otherWorkout: "figure.mixed.cardio"
         case .strengthTraining: "figure.strengthtraining.traditional"
         case .functionalStrength: "figure.strengthtraining.functional"
         case .breathing: "wind"
@@ -87,6 +91,7 @@ public enum ActivityType: String, CaseIterable, Codable, Sendable, Hashable, Ide
         case .hiit: "High-intensity cardio intervals"
         case .elliptical: "Low-impact Zone 2+ aerobic flow"
         case .stairClimbing: "Vertical endurance & leg drive"
+        case .otherWorkout: "Any other Health workout, capped per window"
         case .strengthTraining: "Barbell, dumbbell & machine sets"
         case .functionalStrength: "Kettlebells, bodyweight & circuits"
         case .breathing: "Guided breathwork & stress drop"
@@ -96,8 +101,13 @@ public enum ActivityType: String, CaseIterable, Codable, Sendable, Hashable, Ide
         }
     }
 
+    /// Activities created only by importing Apple Health workouts, never picked on the Watch.
+    public var isImportOnly: Bool {
+        self == .otherWorkout
+    }
+
     public static func activities(for stat: Stat) -> [ActivityType] {
-        allCases.filter { $0.primaryStat == stat }
+        allCases.filter { $0.primaryStat == stat && !$0.isImportOnly }
     }
 }
 

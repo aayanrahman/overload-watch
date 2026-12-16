@@ -265,6 +265,7 @@ public final class HealthSyncService {
         case .breathing, .meditation: .mindAndBody
         case .yoga: .yoga
         case .skillSport: .golf
+        case .otherWorkout: .other
         }
     }
 
@@ -272,13 +273,15 @@ public final class HealthSyncService {
         switch activity {
         case .running, .walking, .cycling, .skillSport:
             .outdoor
-        case .swimming, .boxing, .rowing, .hiit, .elliptical, .stairClimbing,
+        case .swimming, .boxing, .rowing, .hiit, .elliptical, .stairClimbing, .otherWorkout,
              .strengthTraining, .functionalStrength, .breathing, .meditation, .yoga:
             .indoor
         }
     }
 
-    public static func overloadActivity(for hkType: HKWorkoutActivityType) -> ActivityType? {
+    /// Maps every HealthKit workout type to an Overload activity. Any type without a dedicated mapping
+    /// becomes `.otherWorkout` (Cardio, capped per window) so no session is silently dropped.
+    public static func overloadActivity(for hkType: HKWorkoutActivityType) -> ActivityType {
         switch hkType {
         case .running:
             .running
@@ -304,14 +307,23 @@ public final class HealthSyncService {
             .functionalStrength
         case .mindAndBody:
             .meditation
-        case .yoga, .pilates, .flexibility, .taiChi:
+        case .yoga, .pilates, .flexibility, .taiChi, .preparationAndRecovery:
             .yoga
         case .golf, .archery, .bowling, .climbing, .fishing, .tableTennis, .martialArts, .basketball, .tennis:
             .skillSport
+        case .americanFootball, .australianFootball, .badminton, .baseball, .cricket, .crossTraining,
+             .curling, .dance, .equestrianSports, .fencing, .gymnastics, .handball, .hockey, .lacrosse,
+             .play, .racquetball, .rugby, .sailing, .skatingSports, .snowSports, .soccer, .softball,
+             .squash, .surfingSports, .trackAndField, .volleyball, .waterFitness, .waterPolo, .waterSports,
+             .wrestling, .crossCountrySkiing, .downhillSkiing, .snowboarding, .hunting, .other:
+            .otherWorkout
         default:
-            nil
+            .otherWorkout
         }
     }
+
+    /// Other workouts shorter than this are usually auto-logged noise (warm-ups, stray Workout app taps).
+    static let minimumOtherWorkoutSeconds: TimeInterval = 5 * 60
 
     // MARK: - Private Query Helpers
 
@@ -320,7 +332,9 @@ public final class HealthSyncService {
         isBackfilled: Bool,
         maxHeartRate: Double
     ) async -> WorkoutRecord? {
-        guard let activity = Self.overloadActivity(for: workout.workoutActivityType) else {
+        let activity = Self.overloadActivity(for: workout.workoutActivityType)
+        let durationSeconds = workout.endDate.timeIntervalSince(workout.startDate)
+        if activity.isImportOnly, durationSeconds < Self.minimumOtherWorkoutSeconds {
             return nil
         }
 

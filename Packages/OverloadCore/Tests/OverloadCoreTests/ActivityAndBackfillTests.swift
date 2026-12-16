@@ -39,6 +39,35 @@ struct ActivityAndBackfillTests {
         #expect(state.window(for: .cardio)?.state == .completed)
     }
 
+    @Test("Every activity has a profile on the stat it belongs to")
+    func everyActivityHasMatchingProfile() {
+        for activity in ActivityType.allCases {
+            #expect(OverloadConfig.default.profile(for: activity).primaryStat == activity.primaryStat)
+        }
+    }
+
+    @Test("Other Apple Health workouts are capped at half a Cardio window and never offered in pickers")
+    func otherWorkoutIsCappedAndImportOnly() {
+        let engine = OverloadEngine()
+        var state = PlayerState.fresh(config: .default, at: baseDate)
+
+        let long = WorkoutRecord(
+            activity: .otherWorkout,
+            startedAt: baseDate,
+            endedAt: baseDate.addingTimeInterval(120 * 60),
+            activeCalories: 500,
+            averageHeartRate: 150
+        )
+        let summary = engine.applyWorkout(long, to: &state, at: long.endedAt)
+        #expect(summary.primaryStat == .cardio)
+        #expect(summary.hitActivityWindowCap)
+        #expect(state.window(for: .cardio)?.cappedActivities.contains(.otherWorkout) == true)
+        #expect(abs((state.window(for: .cardio)?.sliceCompletionFraction ?? 0) - 0.50) < 0.02)
+
+        #expect(!ActivityType.activities(for: .cardio).contains(.otherWorkout))
+        #expect(ActivityType.otherWorkout.isImportOnly)
+    }
+
     @Test("Focus meditation awards permanent +1.2% per minute with no window or cooldown")
     func focusMeditationIsPermanent() {
         let engine = OverloadEngine()

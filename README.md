@@ -13,7 +13,7 @@ A native gamified Apple Watch fitness app (with an iPhone companion) built aroun
 | Stat | Accent | Icon | How You Train It | Window & Decay |
 | --- | --- | --- | --- | --- |
 | **Strength** | `#FBB4D0` Pink | Heart | Start a Strength session on your Watch and pick a **Push / Pull / Legs / Core** split (48h split rotation + per-window exercise variety lockouts). | Independent timed window, ~24h cooldown, missed-window decay |
-| **Cardio** | `#85ECDA` Mint | Lightning | **Auto-credited** from Apple Health workouts (running, walking, hiking, cycling, swimming, rowing, HIIT, boxing/kickboxing, elliptical, stairs) or live sessions started in Overload. | Independent timed window, ~24h cooldown, missed-window decay |
+| **Cardio** | `#85ECDA` Mint | Lightning | **Auto-credited** from Apple Health workouts (running, walking, hiking, cycling, swimming, rowing, HIIT, boxing/kickboxing, elliptical, stairs, and any other Health workout as **Other Workout**, capped at half a window) or live sessions started in Overload. | Independent timed window, ~24h cooldown, missed-window decay |
 | **Focus** | `#B799FF` Lavender | Eye | Permanent mindfulness & recovery progress. | **Permanent** — no window, no cooldown, no decay |
 
 ### Windows, Rings, Levels & Decay
@@ -173,7 +173,7 @@ python3 scripts/generate-icon.py                  # Regenerate docs/icon.png and
 ./scripts/generate-project.sh                     # Regenerate Overload.xcodeproj via XcodeGen
 ```
 
-- `Packages/OverloadCore/` — Pure-Swift 6 domain engine (models, `OverloadConfig`, window scheduler, progressive overload, split rotation, HR zone scorer, `FeedbackMapper` & sequencing, `FilmingDemoScript`, `GuidedBreathingPacer`, 63 unit tests).
+- `Packages/OverloadCore/` — Pure-Swift 6 domain engine (models, `OverloadConfig`, window scheduler, progressive overload, split rotation, HR zone scorer, `FeedbackMapper` & sequencing, `FilmingDemoScript`, `GuidedBreathingPacer`, 65 unit tests).
 - `Apps/Shared/` — Shared SwiftUI ring/card UI, SwiftData store, `HealthSyncService`, `SoundEngine`, `WatchConnectivityBridge`, and synthesized WAVs (`Apps/Shared/Resources/Sounds/`).
 - `Apps/OverloadWatch/` — Standalone watchOS 11+ app, live `HKWorkoutSession` HUD, split set logger, and `WatchHaptics`.
 - `Apps/OverloadWatchWidgets/` — WidgetKit watchOS complications.
@@ -185,13 +185,13 @@ python3 scripts/generate-icon.py                  # Regenerate docs/icon.png and
 
 ### Done (on `main` once current stack merges)
 - Standalone watchOS 11+ app & iOS 18+ companion with concentric rings app icons
-- Pure-Swift 6 `OverloadCore` engine (63 unit tests across 10 suites, Linux & macOS CI)
+- Pure-Swift 6 `OverloadCore` engine (65 unit tests across 10 suites, Linux & macOS CI)
+- Every `HKWorkoutActivityType` maps to Strength, Cardio, or Focus. Unlisted types become capped **Other Workout** (Cardio) instead of being dropped; sessions under 5 minutes of that type are skipped. Deduped by HealthKit UUID.
 - Strength (Push/Pull/Legs/Core splits, 48h rotation, variety lockout), Cardio (HealthKit auto-credit + `UUID` deduplication + HR Zone 2+ scaling), and Focus (permanent Mindful Minutes progress, in-app guided breathing, daily resting HR / HRV recovery bonus)
 - 10 original glassy ting WAV cues + `WKHapticType` choreography, including `sessionComplete`, `ringClosed`, and non-overlapping `ringClosed → levelUp` sequencing
 - Hidden Watch Filming Demo Mode (`Play Scene` and `Play Missed Window`, isolated in-memory sandbox)
 - Window-closing warning (once per window, banner + local notification) and partial-progress reset on expiry
 
 ### Next
-- **All `HKWorkoutActivityType` mappings** (every Apple Watch workout type mapped cleanly to Strength, Cardio, or Focus with sane caps & dedupe)
 - **Sleep & recovery feeding Focus** (sleep stages, respiratory rate, wrist temperature; resting HR and HRV already feed the daily bonus)
 - **Functional essentials** (3-ring Smart Stack widget & complication, window-open notifications with wrist haptics, clean Health permission onboarding, and denied-permission handling)
