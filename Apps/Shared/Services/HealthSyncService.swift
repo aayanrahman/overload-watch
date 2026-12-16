@@ -52,36 +52,34 @@ public final class HealthSyncService {
 
     // MARK: - Observer Queries & Background Delivery
 
+    /// HealthKit calls the observer off the main actor. Run the update on the main actor, then invoke
+    /// `completionHandler` from the nonisolated task so Swift 6 does not send it into a main-actor closure.
+    private nonisolated static func makeObserverQuery(
+        sampleType: HKSampleType,
+        onNewData: @escaping @MainActor () async -> Void
+    ) -> HKObserverQuery {
+        HKObserverQuery(sampleType: sampleType, predicate: nil) { _, completionHandler, error in
+            Task {
+                if error == nil {
+                    await onNewData()
+                }
+                completionHandler()
+            }
+        }
+    }
+
     /// Starts `HKObserverQuery` observers (and background delivery where permitted) for workouts and mindful sessions.
     public func startObserving(onNewData: @escaping @MainActor () async -> Void) {
         guard isAvailable, !isObserving else { return }
         isObserving = true
 
         let workoutType = HKObjectType.workoutType()
-        let workoutObserver = HKObserverQuery(sampleType: workoutType, predicate: nil) { _, completionHandler, error in
-            guard error == nil else {
-                completionHandler()
-                return
-            }
-            Task { @MainActor in
-                await onNewData()
-                completionHandler()
-            }
-        }
+        let workoutObserver = Self.makeObserverQuery(sampleType: workoutType, onNewData: onNewData)
         healthStore.execute(workoutObserver)
         activeObserverQueries.append(workoutObserver)
 
         let mindfulType = HKCategoryType(.mindfulSession)
-        let mindfulObserver = HKObserverQuery(sampleType: mindfulType, predicate: nil) { _, completionHandler, error in
-            guard error == nil else {
-                completionHandler()
-                return
-            }
-            Task { @MainActor in
-                await onNewData()
-                completionHandler()
-            }
-        }
+        let mindfulObserver = Self.makeObserverQuery(sampleType: mindfulType, onNewData: onNewData)
         healthStore.execute(mindfulObserver)
         activeObserverQueries.append(mindfulObserver)
 
