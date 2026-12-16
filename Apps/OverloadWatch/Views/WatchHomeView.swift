@@ -43,6 +43,9 @@ struct WatchHomeView: View {
                                     onStartLiveActivity: { activity, split in
                                         launchLiveWorkout(activity, muscleSplit: split)
                                     },
+                                    onStartBreathing: { seconds in
+                                        launchLiveWorkout(.breathing, targetDurationSeconds: seconds)
+                                    },
                                     onOpenStrengthLogger: { split in
                                         loggerInitialSplit = split
                                         showingStrengthLogger = true
@@ -188,14 +191,22 @@ struct WatchHomeView: View {
         }
     }
 
-    private func launchLiveWorkout(_ activity: ActivityType, muscleSplit: MuscleSplit? = nil) {
+    private func launchLiveWorkout(
+        _ activity: ActivityType,
+        muscleSplit: MuscleSplit? = nil,
+        targetDurationSeconds: TimeInterval? = nil
+    ) {
         if store.isFilmingSandbox {
             latestSummary = store.logSimulatedWorkout(activity: activity)
             return
         }
         Task {
             await store.requestHealthKitAuthorization()
-            await workoutManager.start(activity: activity, muscleSplit: muscleSplit)
+            await workoutManager.start(
+                activity: activity,
+                muscleSplit: muscleSplit,
+                targetDurationSeconds: targetDurationSeconds
+            )
             showingLiveWorkout = true
         }
     }

@@ -28,6 +28,21 @@ struct LiveWorkoutView: View {
             }
         }
         .background(OverloadTheme.background)
+        .onChange(of: workoutManager.elapsedSeconds) { _, elapsed in
+            guard workoutManager.activity == .breathing,
+                  workoutManager.phase == .running,
+                  let target = workoutManager.targetDurationSeconds,
+                  GuidedBreathingPacer.isComplete(atElapsed: elapsed, targetSeconds: target)
+            else { return }
+            endAndSave()
+        }
+    }
+
+    private var breathingCue: String {
+        let elapsed = workoutManager.elapsedSeconds
+        let cue = GuidedBreathingPacer.phase(atElapsed: elapsed) == .inhale ? "Breathe in" : "Breathe out"
+        let remaining = Int(GuidedBreathingPacer.secondsRemainingInPhase(atElapsed: elapsed).rounded(.up))
+        return "\(cue) · \(remaining)s"
     }
 
     private var metricsPage: some View {
@@ -69,13 +84,17 @@ struct LiveWorkoutView: View {
             }
 
             HStack(spacing: 10) {
-                OverloadRingView(
-                    stat: stat,
-                    progress: progress,
-                    window: window,
-                    liveAddedProgress: liveAdded,
-                    diameter: 58
-                )
+                if activity == .breathing {
+                    BreathingPacerView(elapsed: workoutManager.elapsedSeconds, diameter: 58)
+                } else {
+                    OverloadRingView(
+                        stat: stat,
+                        progress: progress,
+                        window: window,
+                        liveAddedProgress: liveAdded,
+                        diameter: 58
+                    )
+                }
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text(CountdownFormatter.format(seconds: workoutManager.elapsedSeconds))
@@ -87,6 +106,11 @@ struct LiveWorkoutView: View {
                         Text("\(workoutManager.liveLoggedSets.count) exercise\(workoutManager.liveLoggedSets.count == 1 ? "" : "s") logged")
                             .font(.system(.caption2, design: .rounded, weight: .semibold))
                             .foregroundStyle(accent)
+                    } else if activity == .breathing {
+                        Text(breathingCue)
+                            .font(.system(.caption2, design: .rounded, weight: .semibold))
+                            .foregroundStyle(accent)
+                            .monospacedDigit()
                     } else {
                         let pctGain = Int((estimate.estimatedRingDelta * 100).rounded())
                         Text("+\(pctGain)% ring")
@@ -245,40 +269,7 @@ struct LiveWorkoutView: View {
             .foregroundStyle(Color.black)
 
             Button {
-                guard !isEnding else { return }
-                isEnding = true
-                Task {
-                    if let record = await workoutManager.endWorkout(
-                        estimatedMaxHeartRate: store.engine.config.recovery.estimatedMaxHeartRate
-                    ) {
-                        var finalRecord = record
-                        if record.activity == .meditation || record.activity == .breathing {
-                            if let mindfulUUID = await store.healthSync.saveMindfulSession(
-                                startedAt: record.startedAt,
-                                endedAt: record.endedAt
-                            ) {
-                                finalRecord = WorkoutRecord(
-                                    id: record.id,
-                                    healthKitUUID: mindfulUUID,
-                                    activity: record.activity,
-                                    startedAt: record.startedAt,
-                                    endedAt: record.endedAt,
-                                    activeCalories: record.activeCalories,
-                                    distanceMeters: record.distanceMeters,
-                                    averageHeartRate: record.averageHeartRate,
-                                    startHeartRate: record.startHeartRate,
-                                    endHeartRate: record.endHeartRate,
-                                    isBackfilled: false
-                                )
-                            }
-                        }
-                        let summary = store.recordCompletedWorkout(finalRecord)
-                        onFinish(summary)
-                    } else {
-                        onDiscard()
-                    }
-                    isEnding = false
-                }
+                endAndSave()
             } label: {
                 Label(isEnding ? "Saving..." : (crossesTick ? "End & Lock In" : "End Session"), systemImage: "checkmark.circle.fill")
                     .font(.system(.caption, weight: .semibold))
@@ -301,6 +292,43 @@ struct LiveWorkoutView: View {
             .disabled(isEnding)
         }
         .padding(.horizontal, 8)
+    }
+
+    private func endAndSave() {
+        guard !isEnding else { return }
+        isEnding = true
+        Task {
+            if let record = await workoutManager.endWorkout(
+                estimatedMaxHeartRate: store.engine.config.recovery.estimatedMaxHeartRate
+            ) {
+                var finalRecord = record
+                if record.activity == .meditation || record.activity == .breathing {
+                    if let mindfulUUID = await store.healthSync.saveMindfulSession(
+                        startedAt: record.startedAt,
+                        endedAt: record.endedAt
+                    ) {
+                        finalRecord = WorkoutRecord(
+                            id: record.id,
+                            healthKitUUID: mindfulUUID,
+                            activity: record.activity,
+                            startedAt: record.startedAt,
+                            endedAt: record.endedAt,
+                            activeCalories: record.activeCalories,
+                            distanceMeters: record.distanceMeters,
+                            averageHeartRate: record.averageHeartRate,
+                            startHeartRate: record.startHeartRate,
+                            endHeartRate: record.endHeartRate,
+                            isBackfilled: false
+                        )
+                    }
+                }
+                let summary = store.recordCompletedWorkout(finalRecord)
+                onFinish(summary)
+            } else {
+                onDiscard()
+            }
+            isEnding = false
+        }
     }
 
     private func headerTitle(activity: ActivityType) -> String {

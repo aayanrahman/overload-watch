@@ -27,8 +27,8 @@ A native gamified Apple Watch fitness app (with an iPhone companion) built aroun
 ### How Focus Goes Up
 
 - **Mindful minutes from Apple Health (live):** Mindful sessions logged in Apple's Mindfulness app or other HealthKit apps automatically advance your Focus ring.
-- **In-app guided breathing, 1–3 min (coming soon):** Standalone Watch breathing timer that logs Mindful Minutes directly to HealthKit.
-- **Recovery bonus (coming soon):** Bonus Focus progress when your resting heart rate trends down or HRV (SDNN) trends up.
+- **In-app guided breathing, 1–3 min:** Pick 1, 2, or 3 minutes under Focus on the Watch. A pacer guides 5.5s in and 5.5s out, and the session ends on its own. It saves a Mindful Minute to Apple Health and can earn a stress-drop bonus when your heart rate falls during the session.
+- **Daily recovery bonus (once per day):** Overload reads your last 30 days of resting heart rate and HRV (SDNN) from Apple Health and compares them with your 14-day baselines. Resting HR at or below baseline, or HRV above baseline, awards a one-time Focus bonus that day. No Health data means no bonus.
 
 ---
 
@@ -129,7 +129,7 @@ Run this checklist after pulling `main`:
 - [ ] **4. Demo Mode (~70s):** On the Watch home screen, **press and hold the Overload title for 2 seconds** → turn **Demo mode** ON → tap **Play Scene**. Verify you hear each glassy ting cue in order (window open → progress ticks → lock-in / session complete → full ring close + sequenced level-up → Cardio → Focus). Turn Demo mode **OFF**, relaunch the app, and confirm your **real stats are completely unchanged**.
 - [ ] **5. Strength:** Start a Strength session, pick a split (Push / Pull / Legs / Core), log sets across 3 exercises, and end it. Confirm the ring fills **1/3** with the **session-complete** ting cadence and enters *"Rest and recover"*. On the **3rd completed cycle**, confirm the full `360°` ring closes with the **big ring-closed chord** (followed cleanly by level-up).
 - [ ] **6. Cardio:** Record a **10-minute walk or run** in Apple's built-in **Workout** app, then open Overload and confirm Cardio **auto-credits** it (without double-counting if you tap Sync Now again).
-- [ ] **7. Focus:** Log a mindful session in Apple's Mindfulness app (or in-app guided breathing once shipped) and confirm Focus increases with its chime.
+- [ ] **7. Focus:** Log a mindful session in Apple's Mindfulness app, or run a 1-minute guided breathing session on the Watch, and confirm Focus increases with its chime.
 - [ ] **8. iPhone Companion & Icons:** Open `OverloadCompanion` on your iPhone — confirm it shows the same stats as your Watch and that both iPhone and Watch display the concentric neon rings app icon.
 
 **If something fails, please report:**
@@ -173,7 +173,7 @@ python3 scripts/generate-icon.py                  # Regenerate docs/icon.png and
 ./scripts/generate-project.sh                     # Regenerate Overload.xcodeproj via XcodeGen
 ```
 
-- `Packages/OverloadCore/` — Pure-Swift 6 domain engine (models, `OverloadConfig`, window scheduler, progressive overload, split rotation, HR zone scorer, `FeedbackMapper` & sequencing, `FilmingDemoScript`, 51 unit tests).
+- `Packages/OverloadCore/` — Pure-Swift 6 domain engine (models, `OverloadConfig`, window scheduler, progressive overload, split rotation, HR zone scorer, `FeedbackMapper` & sequencing, `FilmingDemoScript`, `GuidedBreathingPacer`, 63 unit tests).
 - `Apps/Shared/` — Shared SwiftUI ring/card UI, SwiftData store, `HealthSyncService`, `SoundEngine`, `WatchConnectivityBridge`, and synthesized WAVs (`Apps/Shared/Resources/Sounds/`).
 - `Apps/OverloadWatch/` — Standalone watchOS 11+ app, live `HKWorkoutSession` HUD, split set logger, and `WatchHaptics`.
 - `Apps/OverloadWatchWidgets/` — WidgetKit watchOS complications.
@@ -185,14 +185,13 @@ python3 scripts/generate-icon.py                  # Regenerate docs/icon.png and
 
 ### Done (on `main` once current stack merges)
 - Standalone watchOS 11+ app & iOS 18+ companion with concentric rings app icons
-- Pure-Swift 6 `OverloadCore` engine (57 unit tests across 9 suites, Linux & macOS CI)
-- Strength (Push/Pull/Legs/Core splits, 48h rotation, variety lockout), Cardio (HealthKit auto-credit + `UUID` deduplication + HR Zone 2+ scaling), and Focus (permanent Mindful Minutes progress)
+- Pure-Swift 6 `OverloadCore` engine (63 unit tests across 10 suites, Linux & macOS CI)
+- Strength (Push/Pull/Legs/Core splits, 48h rotation, variety lockout), Cardio (HealthKit auto-credit + `UUID` deduplication + HR Zone 2+ scaling), and Focus (permanent Mindful Minutes progress, in-app guided breathing, daily resting HR / HRV recovery bonus)
 - 10 original glassy ting WAV cues + `WKHapticType` choreography, including `sessionComplete`, `ringClosed`, and non-overlapping `ringClosed → levelUp` sequencing
 - Hidden Watch Filming Demo Mode (`Play Scene` and `Play Missed Window`, isolated in-memory sandbox)
 - Window-closing warning (once per window, banner + local notification) and partial-progress reset on expiry
 
 ### Next
 - **All `HKWorkoutActivityType` mappings** (every Apple Watch workout type mapped cleanly to Strength, Cardio, or Focus with sane caps & dedupe)
-- **Sleep & recovery feeding Focus** (sleep stages, resting HR, HRV, respiratory rate, wrist temperature)
-- **Focus expansion** (in-app 1–3 min guided breathing + mindful minutes)
+- **Sleep & recovery feeding Focus** (sleep stages, respiratory rate, wrist temperature; resting HR and HRV already feed the daily bonus)
 - **Functional essentials** (3-ring Smart Stack widget & complication, window-open notifications with wrist haptics, clean Health permission onboarding, and denied-permission handling)
