@@ -12,6 +12,7 @@ struct WatchHomeView: View {
     @State private var loggerInitialSplit: MuscleSplit?
     @State private var showingActivityPicker = false
     @State private var showingFilmingPanel = false
+    @State private var healthBannerDismissed = false
     @State private var showingStrengthLogger = false
     @State private var showingLiveWorkout = false
     @State private var latestSummary: WorkoutRewardSummary?
@@ -32,6 +33,15 @@ struct WatchHomeView: View {
                         }
                         if let windowMsg = store.windowAlertMessage {
                             windowAlert(windowMsg)
+                        }
+                        if store.healthAccessDenied && !healthBannerDismissed {
+                            alertBanner(
+                                "Apple Health access is off. Allow Workouts and Mindful Minutes for Overload in the Health app.",
+                                systemImage: "heart.slash.fill",
+                                tint: OverloadTheme.strength,
+                                wash: OverloadTheme.decayWash,
+                                onDismiss: { healthBannerDismissed = true }
+                            )
                         }
 
                         // Three core stat cards: Strength, Cardio, Focus

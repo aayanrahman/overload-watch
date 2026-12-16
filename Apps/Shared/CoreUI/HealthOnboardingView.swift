@@ -30,7 +30,7 @@ public struct HealthOnboardingView: View {
                         Text("Connect Apple Health")
                             .font(compact ? .system(.subheadline, weight: .bold) : .title2.bold())
                             .foregroundStyle(OverloadTheme.textPrimary)
-                        Text("100% on-device. Nothing uploaded.")
+                        Text("On-device only. Nothing uploaded.")
                             .font(compact ? .system(size: 9) : .footnote)
                             .foregroundStyle(OverloadTheme.textMuted)
                     }
@@ -41,21 +41,26 @@ public struct HealthOnboardingView: View {
                         icon: "heart.fill",
                         tint: OverloadTheme.strength,
                         title: "Strength",
-                        detail: "Runs live lifting sessions and saves split metadata to Health."
+                        detail: "Logs your lifting sets and saves Strength workouts to Health."
                     )
                     permissionRow(
                         icon: "bolt.fill",
                         tint: OverloadTheme.cardio,
                         title: "Cardio",
-                        detail: "Auto-credits runs, cycles, swims, HIIT & more using HR Zone 2+ and calories."
+                        detail: "Counts runs, rides, swims, HIIT and other workouts, using heart rate and calories."
                     )
                     permissionRow(
                         icon: "eye.fill",
                         tint: OverloadTheme.focus,
                         title: "Focus",
-                        detail: "Counts mindful minutes you log in Apple Health toward Focus."
+                        detail: "Counts mindful minutes, and uses resting heart rate and HRV for a daily recovery bonus."
                     )
                 }
+
+                Text("Everything stays on your device. No backend, no accounts, no analytics. Overload only writes the workouts and mindful minutes you record.")
+                    .font(.system(size: compact ? 8 : 11))
+                    .foregroundStyle(OverloadTheme.textMuted)
+                    .fixedSize(horizontal: false, vertical: true)
 
                 Button {
                     guard !isConnecting else { return }

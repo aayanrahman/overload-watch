@@ -185,8 +185,11 @@ python3 scripts/generate-icon.py                  # Regenerate docs/icon.png and
 
 ### Done (on `main` once current stack merges)
 - Standalone watchOS 11+ app & iOS 18+ companion with concentric rings app icons
-- Pure-Swift 6 `OverloadCore` engine (65 unit tests across 10 suites, Linux & macOS CI)
+- Pure-Swift 6 `OverloadCore` engine (65 unit tests across 11 suites, Linux & macOS CI)
 - Every `HKWorkoutActivityType` maps to Strength, Cardio, or Focus. Unlisted types become capped **Other Workout** (Cardio) instead of being dropped; sessions under 5 minutes of that type are skipped. Deduped by HealthKit UUID.
+- Watch local notifications when a rested window reopens (scheduled at cooldown end, backgrounded or not) and a closing-soon warning, each with a wrist haptic
+- Denied-access banner on Watch when Apple Health write access for workouts or mindful minutes is off
+- Health onboarding copy covers exactly what Overload reads and writes, with the on-device privacy promise
 - Strength (Push/Pull/Legs/Core splits, 48h rotation, variety lockout), Cardio (HealthKit auto-credit + `UUID` deduplication + HR Zone 2+ scaling), and Focus (permanent Mindful Minutes progress, in-app guided breathing, daily resting HR / HRV recovery bonus)
 - 10 original glassy ting WAV cues + `WKHapticType` choreography, including `sessionComplete`, `ringClosed`, and non-overlapping `ringClosed → levelUp` sequencing
 - Hidden Watch Filming Demo Mode (`Play Scene` and `Play Missed Window`, isolated in-memory sandbox)
@@ -194,4 +197,4 @@ python3 scripts/generate-icon.py                  # Regenerate docs/icon.png and
 
 ### Next
 - **Sleep & recovery feeding Focus** (sleep stages, respiratory rate, wrist temperature; resting HR and HRV already feed the daily bonus)
-- **Functional essentials** (3-ring Smart Stack widget & complication, window-open notifications with wrist haptics, clean Health permission onboarding, and denied-permission handling)
+- **Functional essentials** (3-ring Smart Stack widget & complication)
