@@ -39,11 +39,14 @@ public final class HealthSyncService {
             HKQuantityType(.heartRate),
             HKQuantityType(.restingHeartRate),
             HKQuantityType(.heartRateVariabilitySDNN),
+            HKQuantityType(.respiratoryRate),
+            HKQuantityType(.appleSleepingWristTemperature),
             HKQuantityType(.activeEnergyBurned),
             HKQuantityType(.distanceWalkingRunning),
             HKQuantityType(.distanceCycling),
             HKQuantityType(.distanceSwimming),
             HKCategoryType(.mindfulSession),
+            HKCategoryType(.sleepAnalysis),
         ]
     }
 
@@ -200,14 +203,16 @@ public final class HealthSyncService {
         return records.sorted { $0.endedAt < $1.endedAt }
     }
 
-    /// Reads the last 30 days of resting HR and HRV (SDNN) and builds a snapshot against the 14-day baselines.
-    /// Returns nil when Health has neither metric, so the daily recovery bonus stays off without data.
+    /// Reads the last 30 days of resting HR, HRV (SDNN), respiratory rate, and sleeping wrist temperature,
+    /// plus last night's sleep stages, and builds a snapshot against the 14-day baselines.
+    /// Returns nil when Health has none of these metrics, so the daily recovery bonus stays off without data.
     public func fetchRecoverySnapshot(asOf now: Date = .now) async -> RecoverySnapshot? {
         guard isAvailable else { return nil }
         let startDate = now.addingTimeInterval(-30 * 86_400)
+        let bpmUnit = HKUnit.count().unitDivided(by: .minute())
         let restingHR = await fetchBiometricSamples(
             .restingHeartRate,
-            unit: HKUnit.count().unitDivided(by: .minute()),
+            unit: bpmUnit,
             startDate: startDate,
             endDate: now
         )
@@ -217,8 +222,70 @@ public final class HealthSyncService {
             startDate: startDate,
             endDate: now
         )
-        guard !restingHR.isEmpty || !hrv.isEmpty else { return nil }
-        return RecoveryEngine.buildSnapshot(restingHRSamples: restingHR, hrvSamples: hrv, asOf: now)
+        let respiratoryRate = await fetchBiometricSamples(
+            .respiratoryRate,
+            unit: bpmUnit,
+            startDate: startDate,
+            endDate: now
+        )
+        let wristTemperature = await fetchBiometricSamples(
+            .appleSleepingWristTemperature,
+            unit: .degreeCelsius(),
+            startDate: startDate,
+            endDate: now
+        )
+        let sleep = await fetchLastNightSleep(asOf: now)
+
+        guard !restingHR.isEmpty
+            || !hrv.isEmpty
+            || !respiratoryRate.isEmpty
+            || !wristTemperature.isEmpty
+            || sleep.totalHours != nil
+        else {
+            return nil
+        }
+
+        return RecoveryEngine.buildSnapshot(
+            restingHRSamples: restingHR,
+            hrvSamples: hrv,
+            respiratoryRateSamples: respiratoryRate,
+            wristTemperatureSamples: wristTemperature,
+            sleepHours: sleep.totalHours,
+            restorativeSleepHours: sleep.restorativeHours,
+            asOf: now
+        )
+    }
+
+    private func fetchLastNightSleep(asOf now: Date) async -> (totalHours: Double?, restorativeHours: Double?) {
+        let startDate = now.addingTimeInterval(-36 * 3_600)
+        let predicate = HKQuery.predicateForSamples(withStart: startDate, end: now, options: [])
+        let descriptor = HKSampleQueryDescriptor(
+            predicates: [HKSamplePredicate.categorySample(type: HKCategoryType(.sleepAnalysis), predicate: predicate)],
+            sortDescriptors: [SortDescriptor(\HKCategorySample.startDate, order: .forward)]
+        )
+        guard let samples = try? await descriptor.result(for: healthStore), !samples.isEmpty else {
+            return (nil, nil)
+        }
+
+        var asleepSeconds: TimeInterval = 0
+        var restorativeSeconds: TimeInterval = 0
+        for sample in samples {
+            guard let stage = HKCategoryValueSleepAnalysis(rawValue: sample.value) else { continue }
+            let duration = max(0, sample.endDate.timeIntervalSince(sample.startDate))
+            switch stage {
+            case .asleepUnspecified, .asleepCore:
+                asleepSeconds += duration
+            case .asleepDeep, .asleepREM:
+                asleepSeconds += duration
+                restorativeSeconds += duration
+            case .inBed, .awake:
+                break
+            @unknown default:
+                break
+            }
+        }
+        guard asleepSeconds > 0 else { return (nil, nil) }
+        return (asleepSeconds / 3_600.0, restorativeSeconds > 0 ? restorativeSeconds / 3_600.0 : nil)
     }
 
     private func fetchBiometricSamples(

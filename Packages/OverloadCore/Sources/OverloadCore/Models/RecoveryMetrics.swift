@@ -18,7 +18,11 @@ public struct RecoverySnapshot: Codable, Sendable, Equatable, Hashable {
     public let hrvSDNNMilliseconds: Double?
     public let hrvBaselineMilliseconds: Double?
     public let respiratoryRateBrPM: Double?
+    public let respiratoryRateBaselineBrPM: Double?
+    public let wristTemperatureCelsius: Double?
+    public let wristTemperatureBaselineCelsius: Double?
     public let sleepHoursLastNight: Double?
+    public let restorativeSleepHoursLastNight: Double?
     public let sampledAt: Date
 
     public init(
@@ -27,7 +31,11 @@ public struct RecoverySnapshot: Codable, Sendable, Equatable, Hashable {
         hrvSDNNMilliseconds: Double? = nil,
         hrvBaselineMilliseconds: Double? = nil,
         respiratoryRateBrPM: Double? = nil,
+        respiratoryRateBaselineBrPM: Double? = nil,
+        wristTemperatureCelsius: Double? = nil,
+        wristTemperatureBaselineCelsius: Double? = nil,
         sleepHoursLastNight: Double? = nil,
+        restorativeSleepHoursLastNight: Double? = nil,
         sampledAt: Date = .now
     ) {
         self.restingHeartRateBPM = restingHeartRateBPM
@@ -35,7 +43,11 @@ public struct RecoverySnapshot: Codable, Sendable, Equatable, Hashable {
         self.hrvSDNNMilliseconds = hrvSDNNMilliseconds
         self.hrvBaselineMilliseconds = hrvBaselineMilliseconds
         self.respiratoryRateBrPM = respiratoryRateBrPM
+        self.respiratoryRateBaselineBrPM = respiratoryRateBaselineBrPM
+        self.wristTemperatureCelsius = wristTemperatureCelsius
+        self.wristTemperatureBaselineCelsius = wristTemperatureBaselineCelsius
         self.sleepHoursLastNight = sleepHoursLastNight
+        self.restorativeSleepHoursLastNight = restorativeSleepHoursLastNight
         self.sampledAt = sampledAt
     }
 
@@ -71,9 +83,40 @@ public struct RecoverySnapshot: Codable, Sendable, Equatable, Hashable {
         return current > baseline + 1e-6
     }
 
-    /// True when either resting HR or HRV meets the daily recovery bonus criteria.
+    /// True when last night's sleep reached at least 7 hours (or 6+ hours with 1.5h+ deep/REM).
+    public var qualifiesForSleepBonus: Bool {
+        guard let sleep = sleepHoursLastNight else { return false }
+        if sleep >= 7.0 - 1e-6 { return true }
+        if sleep >= 6.0 - 1e-6, let restorative = restorativeSleepHoursLastNight, restorative >= 1.5 - 1e-6 {
+            return true
+        }
+        return false
+    }
+
+    /// True when latest respiratory rate is at or near the 14-day baseline (within +0.5 BrPM).
+    public var qualifiesForRespiratoryBonus: Bool {
+        guard let current = respiratoryRateBrPM, let baseline = respiratoryRateBaselineBrPM else {
+            return false
+        }
+        return current <= baseline + 0.5 + 1e-6
+    }
+
+    /// True when latest sleeping wrist temperature is within ±0.5 °C of the 14-day baseline.
+    public var qualifiesForWristTempBonus: Bool {
+        guard let current = wristTemperatureCelsius, let baseline = wristTemperatureBaselineCelsius else {
+            return false
+        }
+        return abs(current - baseline) <= 0.5 + 1e-6
+    }
+
+    /// True when any recovery signal (resting HR, HRV, sleep, respiratory rate, or wrist temperature)
+    /// meets the daily recovery bonus criteria.
     public var qualifiesForDailyRecoveryBonus: Bool {
-        qualifiesForRestingHRBonus || qualifiesForHRVBonus
+        qualifiesForRestingHRBonus
+            || qualifiesForHRVBonus
+            || qualifiesForSleepBonus
+            || qualifiesForRespiratoryBonus
+            || qualifiesForWristTempBonus
     }
 
     public var statusLabel: String {
@@ -83,7 +126,12 @@ public struct RecoverySnapshot: Codable, Sendable, Equatable, Hashable {
         if qualifiesForDailyRecoveryBonus {
             return "Recovered"
         }
-        if restingHeartRateBPM != nil || hrvSDNNMilliseconds != nil {
+        if restingHeartRateBPM != nil
+            || hrvSDNNMilliseconds != nil
+            || sleepHoursLastNight != nil
+            || respiratoryRateBrPM != nil
+            || wristTemperatureCelsius != nil
+        {
             return "Building Baseline"
         }
         return "No Biometrics Yet"
