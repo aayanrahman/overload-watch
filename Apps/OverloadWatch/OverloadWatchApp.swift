@@ -13,13 +13,13 @@ struct OverloadWatchApp: App {
     init() {
         let activeDemo = DemoScene.current
         let container = OverloadContainerFactory.makeContainer(inMemory: activeDemo != nil)
-        let hkManager = HealthKitManager()
+        let syncService = HealthSyncService()
         let overloadStore = OverloadStore(
             modelContext: container.mainContext,
-            healthKit: hkManager,
+            healthSync: syncService,
             demoScene: activeDemo
         )
-        let liveManager = LiveWorkoutManager(healthStore: hkManager.healthStore)
+        let liveManager = LiveWorkoutManager(healthStore: syncService.healthStore)
 
         self.modelContainer = container
         self.demoScene = activeDemo
@@ -35,11 +35,24 @@ struct OverloadWatchApp: App {
                         WatchStatsDetailView(
                             stat: detailStat,
                             store: store,
-                            onStartLiveActivity: { _ in },
-                            onOpenStrengthLogger: {},
+                            onStartLiveActivity: { _, _ in },
+                            onStartGuidedBreathing: {},
+                            onOpenStrengthLogger: { _ in },
                             onSummary: { _ in }
                         )
                     }
+                } else if !store.hasCompletedOnboarding {
+                    HealthOnboardingView(
+                        compact: true,
+                        onConnect: {
+                            await store.completeOnboarding(connectHealthKit: true)
+                        },
+                        onSkip: {
+                            Task {
+                                await store.completeOnboarding(connectHealthKit: false)
+                            }
+                        }
+                    )
                 } else {
                     WatchHomeView(
                         store: store,
@@ -49,13 +62,19 @@ struct OverloadWatchApp: App {
             }
             .preferredColorScheme(.dark)
             .task {
-                if demoScene == nil {
-                    await store.requestHealthKitAuthorization()
+                if demoScene == nil && store.hasCompletedOnboarding {
+                    store.startHealthObservers()
+                    await store.syncNow()
                 }
             }
             .onChange(of: scenePhase) { _, newPhase in
                 if newPhase == .active, demoScene == nil {
                     store.refreshState(at: .now)
+                    if store.hasCompletedOnboarding {
+                        Task {
+                            await store.syncNow()
+                        }
+                    }
                 }
             }
         }
