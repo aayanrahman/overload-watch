@@ -189,7 +189,7 @@ public final class OverloadStore {
         var mutable = playerState
         let outcome = engine.logStrengthSet(setRecord, to: &mutable, at: now)
         playerState = mutable
-        soundEngine.play(FeedbackMapper.event(for: outcome))
+        soundEngine.play(FeedbackMapper.sequence(for: outcome))
 
         if case .logged(let delta, let xp, let mult, let lockedIn, _, _) = outcome {
             let entry = PersistedWorkout(
@@ -221,8 +221,8 @@ public final class OverloadStore {
         let summary = engine.applyWorkout(workout, to: &mutable, at: now)
         playerState = mutable
 
-        if !workout.isBackfilled, let event = FeedbackMapper.event(for: summary) {
-            soundEngine.play(event)
+        if !workout.isBackfilled {
+            soundEngine.play(FeedbackMapper.sequence(for: summary))
         }
 
         if summary.totalXPGained > 0 || summary.ringProgressDelta > 0 || workout.durationSeconds > 0 {
@@ -284,7 +284,8 @@ public final class OverloadStore {
 
             var newlyImportedCount = 0
             var totalGainedXP = 0.0
-            var latestLiveFeedback: FeedbackEvent?
+            var bestLiveFeedbackSequence: [ScheduledFeedbackCue] = []
+            var bestLiveFeedbackPriority = -1
 
             if fullBackfillDays != nil || records.allSatisfy(\.isBackfilled) {
                 let summary = engine.backfillWorkouts(records, into: &mutable, at: now)
@@ -331,8 +332,12 @@ public final class OverloadStore {
                     let summary = engine.applyWorkout(record, to: &mutable, at: record.endedAt)
                     newlyImportedCount += 1
                     totalGainedXP += summary.totalXPGained
-                    if let ev = FeedbackMapper.event(for: summary) {
-                        latestLiveFeedback = ev
+                    let events = FeedbackMapper.events(for: summary)
+                    if let topPriority = events.map(FeedbackMapper.priority(of:)).max(),
+                       topPriority >= bestLiveFeedbackPriority
+                    {
+                        bestLiveFeedbackPriority = topPriority
+                        bestLiveFeedbackSequence = FeedbackMapper.sequence(for: events)
                     }
                     let entry = PersistedWorkout(
                         workoutID: record.id,
@@ -359,8 +364,8 @@ public final class OverloadStore {
             persistAndBroadcast(at: now)
             reloadRecentWorkouts()
 
-            if let ev = latestLiveFeedback {
-                soundEngine.play(ev)
+            if !bestLiveFeedbackSequence.isEmpty {
+                soundEngine.play(bestLiveFeedbackSequence)
             }
 
             if newlyImportedCount > 0 {

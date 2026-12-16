@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """
-Synthesizes Overload's 8 original UI & workout sound effects using only the Python standard library.
+Synthesizes Overload's 10 original UI & workout sound effects using only the Python standard library.
 Style: short, bright, glassy 'ting' pings (1.5-3 kHz fundamentals, slightly inharmonic bell/glass
-overtones, near-instant attack, fast 150-400 ms exponential decay, and light airy shimmer tails).
+overtones, near-instant attack, fast 150-580 ms exponential decay, and light airy shimmer tails).
 Output: 22,050 Hz, 16-bit mono PCM WAV files under Apps/Shared/Resources/Sounds/.
 """
 
@@ -150,7 +150,7 @@ def synth_window_closing() -> tuple[list[float], float]:
 
 
 def synth_window_lock_in() -> tuple[list[float], float]:
-    # HERO MOMENT: bright layered ting with a glassy sparkle tail (C7 + E7 + G7 shimmer)
+    # Mid-session white-tick lock-in: bright layered ting strike with a glassy sparkle tail (C7 + E7 + G7)
     def sample(t: float) -> float:
         base = glass_ting(t, freq=2093.00, decay=0.125, attack=0.0012, brightness=1.05, shimmer=0.16)
         third = glass_ting(t - 0.022, freq=2637.02, decay=0.135, attack=0.0015, brightness=1.00, shimmer=0.18)
@@ -158,6 +158,49 @@ def synth_window_lock_in() -> tuple[list[float], float]:
         return 0.85 * base + 0.75 * third + 0.60 * sparkle
 
     return render(0.44, sample), 0.86
+
+
+def synth_session_complete() -> tuple[list[float], float]:
+    # Session / 1/3 workout cycle complete: crisp rising 3-note glassy ting cadence (A6 -> D7 -> F#7)
+    notes = (
+        (0.000, 1760.00, 0.075, 0.78, 0.04),
+        (0.062, 2349.32, 0.095, 0.90, 0.10),
+        (0.128, 2959.96, 0.135, 1.00, 0.18),
+    )
+
+    def sample(t: float) -> float:
+        out = 0.0
+        for onset, freq, decay, amp, shimmer in notes:
+            dt = t - onset
+            if dt >= 0.0:
+                out += amp * glass_ting(dt, freq=freq, decay=decay, attack=0.0014, brightness=1.02, shimmer=shimmer)
+        return out
+
+    return render(0.40, sample), 0.88
+
+
+def synth_ring_closed() -> tuple[list[float], float]:
+    # BIGGEST PAYOFF: 3rd cycle closes the full 360-degree ring.
+    # Rich 4-note rising glassy ting chord (C7 -> E7 -> G7 -> C8) with airy harmonic shimmer tail.
+    # Decays cleanly by ~0.56s so a sequenced level-up arpeggio lands without overlapping into mush.
+    notes = (
+        (0.000, 2093.00, 0.165, 0.92, 0.20),
+        (0.045, 2637.02, 0.175, 0.88, 0.24),
+        (0.092, 3135.96, 0.185, 0.86, 0.26),
+        (0.145, 4186.01, 0.205, 0.78, 0.28),
+    )
+
+    def sample(t: float) -> float:
+        out = 0.0
+        for onset, freq, decay, amp, shimmer in notes:
+            dt = t - onset
+            if dt >= 0.0:
+                out += amp * glass_ting(dt, freq=freq, decay=decay, attack=0.0012, brightness=1.10, shimmer=shimmer)
+        # Subtle warm lower octave reinforcement (C6) at onset for physical fullness on Watch speaker
+        out += 0.34 * glass_ting(t, freq=1046.50, decay=0.140, attack=0.0020, brightness=0.55)
+        return out
+
+    return render(0.58, sample), 0.92
 
 
 def synth_level_up() -> tuple[list[float], float]:
@@ -215,6 +258,8 @@ def main() -> None:
         "overload_window_closing.wav": synth_window_closing,
         "overload_progress_tick.wav": synth_progress_tick,
         "overload_window_lock_in.wav": synth_window_lock_in,
+        "overload_session_complete.wav": synth_session_complete,
+        "overload_ring_closed.wav": synth_ring_closed,
         "overload_level_up.wav": synth_level_up,
         "overload_level_lost.wav": synth_level_lost,
         "overload_locked_or_resting.wav": synth_locked_or_resting,
