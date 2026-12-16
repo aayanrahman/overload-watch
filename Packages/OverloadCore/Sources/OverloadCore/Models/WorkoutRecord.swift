@@ -12,6 +12,15 @@ public struct WorkoutRecord: Codable, Sendable, Equatable, Hashable, Identifiabl
     public let averageHeartRate: Double?
     /// Optional strength sets logged inside this session.
     public let loggedSets: [StrengthSetRecord]
+    /// Optional muscle-group split for Strength sessions (also saved in HealthKit metadata).
+    public let muscleSplit: MuscleSplit?
+    /// Optional per-zone heart-rate breakdown for Cardio Zone 2+ scaling.
+    public let heartRateZones: HeartRateZoneBreakdown?
+    /// Optional start & end heart rate for Focus stress-drop bonus evaluation.
+    public let startHeartRate: Double?
+    public let endHeartRate: Double?
+    /// True when `loggedSets` were already credited live during an active Watch Strength session.
+    public let setsAlreadyCreditedLive: Bool
     public let isBackfilled: Bool
 
     public init(
@@ -24,6 +33,11 @@ public struct WorkoutRecord: Codable, Sendable, Equatable, Hashable, Identifiabl
         distanceMeters: Double = 0,
         averageHeartRate: Double? = nil,
         loggedSets: [StrengthSetRecord] = [],
+        muscleSplit: MuscleSplit? = nil,
+        heartRateZones: HeartRateZoneBreakdown? = nil,
+        startHeartRate: Double? = nil,
+        endHeartRate: Double? = nil,
+        setsAlreadyCreditedLive: Bool = false,
         isBackfilled: Bool = false
     ) {
         self.id = id
@@ -35,6 +49,11 @@ public struct WorkoutRecord: Codable, Sendable, Equatable, Hashable, Identifiabl
         self.distanceMeters = max(0, distanceMeters)
         self.averageHeartRate = averageHeartRate.map { max(0, $0) }
         self.loggedSets = loggedSets
+        self.muscleSplit = muscleSplit
+        self.heartRateZones = heartRateZones
+        self.startHeartRate = startHeartRate.map { max(0, $0) }
+        self.endHeartRate = endHeartRate.map { max(0, $0) }
+        self.setsAlreadyCreditedLive = setsAlreadyCreditedLive
         self.isBackfilled = isBackfilled
     }
 
