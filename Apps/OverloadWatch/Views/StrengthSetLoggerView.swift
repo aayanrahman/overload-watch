@@ -101,7 +101,7 @@ struct StrengthSetLoggerView: View {
                 if isResting {
                     if window?.proteinRecoveryApplied == false {
                         Button {
-                            WatchHaptics.ringClosed()
+                            WatchHaptics.tap()
                             _ = store.applyRecoveryShortcut(for: .strength)
                             feedbackMessage = "Recovery fuel logged — cooldown shortened."
                         } label: {

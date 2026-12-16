@@ -15,8 +15,12 @@ public final class SoundEngine {
 
     private let userDefaults: UserDefaults
     private var players: [SoundEffectID: AVAudioPlayer] = [:]
-    private var sessionConfigured = false
+    private var scheduledTasks: [Task<Void, Never>] = []
+    private var lastPlayedEvent: (event: FeedbackEvent, at: Date)?
     private let suppressed: Bool
+
+    /// Minimum interval before the exact same event can fire again, guarding against accidental double playback.
+    private static let duplicateEventWindowSeconds: TimeInterval = 0.15
 
     public var isSoundEnabled: Bool {
         didSet {
@@ -43,41 +47,62 @@ public final class SoundEngine {
     /// Plays a non-overlapping, time-staggered sequence of audio + haptic cues (e.g. ring close -> level up).
     public func play(_ sequence: [ScheduledFeedbackCue]) {
         guard !suppressed, !sequence.isEmpty else { return }
+        cancelScheduledSequences()
         for step in sequence {
             if step.delaySeconds <= 0 {
                 playCue(step.cue)
             } else {
                 let delayMs = Int((step.delaySeconds * 1000).rounded())
                 let cue = step.cue
-                Task { @MainActor [weak self] in
+                let task = Task { @MainActor [weak self] in
                     try? await Task.sleep(for: .milliseconds(delayMs))
+                    guard !Task.isCancelled else { return }
                     self?.playCue(cue)
                 }
+                scheduledTasks.append(task)
             }
         }
     }
 
-    private func playCue(_ cue: FeedbackCue) {
-        playHaptics(for: cue)
-        if isSoundEnabled {
-            playSound(cue.sound, volume: cue.defaultVolume)
+    private func cancelScheduledSequences() {
+        for task in scheduledTasks {
+            task.cancel()
         }
+        scheduledTasks.removeAll()
     }
 
-    public func playSound(_ sound: SoundEffectID, volume: Float = 0.8) {
-        guard !suppressed, isSoundEnabled else { return }
+    private func playCue(_ cue: FeedbackCue) {
+        let now = Date()
+        if let last = lastPlayedEvent,
+           last.event == cue.event,
+           now.timeIntervalSince(last.at) < Self.duplicateEventWindowSeconds
+        {
+            return
+        }
+        lastPlayedEvent = (cue.event, now)
+
+        let didPlayCustomAudio = isSoundEnabled && playSound(cue.sound, volume: cue.defaultVolume)
+        playHaptics(for: cue, customSoundPlaying: didPlayCustomAudio)
+    }
+
+    @discardableResult
+    public func playSound(_ sound: SoundEffectID, volume: Float = 0.8) -> Bool {
+        guard !suppressed, isSoundEnabled else { return false }
         configureAudioSessionIfNeeded()
 
-        guard let player = audioPlayer(for: sound) else { return }
+        guard let player = audioPlayer(for: sound) else { return false }
         player.volume = min(max(volume, 0), 1)
         player.currentTime = 0
-        player.play()
+        return player.play()
     }
 
     private func configureAudioSessionIfNeeded() {
-        guard !sessionConfigured else { return }
-        sessionConfigured = true
         let session = AVAudioSession.sharedInstance()
+        guard session.category != .ambient || !session.categoryOptions.contains(.mixWithOthers) else {
+            return
+        }
+        // `.ambient` + `.mixWithOthers` (without `.duckOthers`) respects Silent Mode and mixes
+        // politely during an active HKWorkoutSession without ducking or interrupting workout audio.
         try? session.setCategory(.ambient, options: [.mixWithOthers])
     }
 
@@ -95,10 +120,11 @@ public final class SoundEngine {
         return player
     }
 
-    private func playHaptics(for cue: FeedbackCue) {
+    private func playHaptics(for cue: FeedbackCue, customSoundPlaying: Bool) {
         #if os(watchOS)
-        WKInterfaceDevice.current().play(Self.wkHapticType(for: cue.primaryHaptic))
-        if let secondary = cue.secondaryHaptic {
+        let resolved = cue.resolvedHaptics(customSoundPlaying: customSoundPlaying)
+        WKInterfaceDevice.current().play(Self.wkHapticType(for: resolved.primary))
+        if let secondary = resolved.secondary {
             let delayMs = Int((cue.secondaryHapticDelaySeconds * 1000).rounded())
             Task { @MainActor in
                 if delayMs > 0 {
