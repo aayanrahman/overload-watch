@@ -39,6 +39,45 @@ public struct WorkoutRewardSummary: Sendable, Equatable, Identifiable {
     public let newRank: PlayerRank
     public let newlyUnlockedAchievements: [AchievementDefinition]
     public let updatedWindow: WorkoutWindow?
+    public let stressDropBonus: StressDropBonus?
+
+    public init(
+        workout: WorkoutRecord,
+        primaryStat: Stat,
+        ringProgressDelta: Double,
+        totalXPGained: Double,
+        overloadMultiplier: Double,
+        wasInsideActiveWindow: Bool,
+        windowLockedIn: Bool,
+        needsFinishToLockIn: Bool,
+        hitActivityWindowCap: Bool,
+        statLevelUp: ClosedRange<Int>?,
+        previousPlayerLevel: Int,
+        newPlayerLevel: Int,
+        previousRank: PlayerRank,
+        newRank: PlayerRank,
+        newlyUnlockedAchievements: [AchievementDefinition],
+        updatedWindow: WorkoutWindow?,
+        stressDropBonus: StressDropBonus? = nil
+    ) {
+        self.workout = workout
+        self.primaryStat = primaryStat
+        self.ringProgressDelta = ringProgressDelta
+        self.totalXPGained = totalXPGained
+        self.overloadMultiplier = overloadMultiplier
+        self.wasInsideActiveWindow = wasInsideActiveWindow
+        self.windowLockedIn = windowLockedIn
+        self.needsFinishToLockIn = needsFinishToLockIn
+        self.hitActivityWindowCap = hitActivityWindowCap
+        self.statLevelUp = statLevelUp
+        self.previousPlayerLevel = previousPlayerLevel
+        self.newPlayerLevel = newPlayerLevel
+        self.previousRank = previousRank
+        self.newRank = newRank
+        self.newlyUnlockedAchievements = newlyUnlockedAchievements
+        self.updatedWindow = updatedWindow
+        self.stressDropBonus = stressDropBonus
+    }
 
     public var didPlayerLevelUp: Bool {
         newPlayerLevel > previousPlayerLevel
@@ -115,6 +154,60 @@ public struct OverloadEngine: Sendable {
     /// Enables or clears the optional Rest / Injury Freeze that pauses window expiry and decay.
     public func setRestFreeze(until date: Date?, state: inout PlayerState) {
         state.freezeUntil = date
+    }
+
+    // MARK: - Focus Recovery Biometrics & Strength Split Rotation
+
+    /// Stores the latest recovery snapshot and awards the once-per-day permanent Focus recovery bonus
+    /// when resting HR is at/below the 14-day baseline or HRV (SDNN) is above the 14-day baseline.
+    @discardableResult
+    public func applyRecoverySnapshot(
+        _ snapshot: RecoverySnapshot,
+        to state: inout PlayerState,
+        at now: Date
+    ) -> DailyRecoveryBonusOutcome {
+        state.latestRecovery = snapshot
+
+        let dayKey = RecoveryEngine.utcDayKey(for: now)
+        guard state.lastRecoveryBonusDayKey != dayKey else {
+            return DailyRecoveryBonusOutcome(awarded: false)
+        }
+        guard snapshot.qualifiesForDailyRecoveryBonus,
+              let reason = RecoveryEngine.recoveryBonusReason(for: snapshot)
+        else {
+            return DailyRecoveryBonusOutcome(awarded: false)
+        }
+
+        var focusProg = state.progress(for: .focus)
+        let delta = config.recovery.dailyRecoveryFocusBonus
+        let xp = config.recovery.dailyRecoveryXPBonus
+        let leveledUp = LevelCurve.advanceStatProgress(&focusProg, by: delta)
+        focusProg.totalXP += xp
+        focusProg.lastTrainedAt = max(focusProg.lastTrainedAt ?? now, now)
+        state.stats[.focus] = focusProg
+        state.lastRecoveryBonusDayKey = dayKey
+
+        applyPlayerXP(xp, to: &state)
+        let unlocked = evaluateAndRewardAchievements(state: &state, at: now)
+        let totalXP = xp + unlocked.map(\.bonusXP).reduce(0, +)
+
+        return DailyRecoveryBonusOutcome(
+            awarded: true,
+            reason: reason,
+            focusProgressDelta: delta,
+            xpGained: totalXP,
+            statLeveledUp: leveledUp
+        )
+    }
+
+    /// Suggests today's Strength muscle-group split (Push / Pull / Legs / Core), rotating and avoiding
+    /// any group trained within the last 48 hours.
+    public func suggestedStrengthSplit(state: PlayerState, at now: Date) -> SplitSuggestion {
+        SplitRotationEngine.suggestSplit(
+            lastTrainedBySplit: state.lastTrainedBySplit,
+            lastCompletedSplit: state.lastCompletedSplit,
+            at: now
+        )
     }
 
     // MARK: - Live Preview Estimation
@@ -216,6 +309,11 @@ public struct OverloadEngine: Sendable {
         state.stats[.strength] = statProg
 
         state.totalSetsLogged += setRecord.sets
+        state.lastTrainedBySplit[setRecord.exercise.split] = max(
+            state.lastTrainedBySplit[setRecord.exercise.split] ?? timestamp,
+            timestamp
+        )
+        state.lastCompletedSplit = setRecord.exercise.split
         state.lastWorkoutAt = max(state.lastWorkoutAt ?? timestamp, timestamp)
         updateDailyStreak(state: &state, workoutDate: timestamp)
 
@@ -280,6 +378,49 @@ public struct OverloadEngine: Sendable {
         }
 
         // Strength or Cardio: independent workout window with 33.3% slice and white-tick lock-in
+        let resolvedSplit = workout.muscleSplit ?? workout.loggedSets.first?.exercise.split
+        if stat == .strength, let resolvedSplit {
+            state.lastTrainedBySplit[resolvedSplit] = max(
+                state.lastTrainedBySplit[resolvedSplit] ?? timestamp,
+                timestamp
+            )
+            state.lastCompletedSplit = resolvedSplit
+        }
+
+        // If Strength sets were already credited live during an active Watch session,
+        // record the completed workout metadata & HealthKit UUID without double-crediting the ring.
+        if stat == .strength && workout.setsAlreadyCreditedLive {
+            state.totalWorkoutsCompleted += 1
+            state.totalDurationSeconds += workout.durationSeconds
+            state.activityCounts[workout.activity, default: 0] += 1
+            state.lastWorkoutAt = max(state.lastWorkoutAt ?? timestamp, timestamp)
+            if let hkID = workout.healthKitUUID {
+                state.processedHealthKitUUIDs.insert(hkID)
+            }
+            let unlocked = evaluateAndRewardAchievements(state: &state, at: timestamp)
+            let bonusXP = unlocked.map(\.bonusXP).reduce(0, +)
+            let currentWindow = state.windows[.strength]
+            let lockedIn = currentWindow?.state.showsLockedWhiteRing == true
+            return WorkoutRewardSummary(
+                workout: workout,
+                primaryStat: .strength,
+                ringProgressDelta: 0,
+                totalXPGained: bonusXP,
+                overloadMultiplier: state.progress(for: .strength).overloadFactor,
+                wasInsideActiveWindow: true,
+                windowLockedIn: lockedIn,
+                needsFinishToLockIn: !lockedIn && (currentWindow?.sessionProgress ?? 0) > 0,
+                hitActivityWindowCap: false,
+                statLevelUp: nil,
+                previousPlayerLevel: prevPlayerLevel,
+                newPlayerLevel: state.playerLevel,
+                previousRank: prevRank,
+                newRank: state.playerRank,
+                newlyUnlockedAchievements: unlocked,
+                updatedWindow: currentWindow
+            )
+        }
+
         guard var window = state.windows[stat], window.state.isActiveForTraining else {
             // Resting in cooldown — still record deduplication & workout count, no window progress
             state.totalWorkoutsCompleted += 1
@@ -309,7 +450,18 @@ public struct OverloadEngine: Sendable {
         }
 
         var statProg = state.progress(for: stat)
-        let intensity = config.intensityMultiplier(averageHeartRate: workout.averageHeartRate)
+        let intensity: Double
+        if stat == .cardio {
+            intensity = HeartRateZoneScorer.cardioEffortMultiplier(
+                durationMinutes: workout.durationMinutes,
+                activeCalories: workout.activeCalories,
+                averageHeartRate: workout.averageHeartRate,
+                zoneBreakdown: workout.heartRateZones,
+                config: config
+            )
+        } else {
+            intensity = config.intensityMultiplier(averageHeartRate: workout.averageHeartRate)
+        }
         let levelScale = config.progressiveOverload.levelDifficultyMultiplier(forLevel: statProg.level)
 
         // Compute normalized effort score (duration * intensity / baseMinutes)
@@ -451,7 +603,25 @@ public struct OverloadEngine: Sendable {
             let profile = config.profile(for: raw.activity)
             let stat = profile.primaryStat
             var statProg = state.progress(for: stat)
-            let intensity = config.intensityMultiplier(averageHeartRate: raw.averageHeartRate)
+            let intensity: Double
+            if stat == .cardio {
+                intensity = HeartRateZoneScorer.cardioEffortMultiplier(
+                    durationMinutes: raw.durationMinutes,
+                    activeCalories: raw.activeCalories,
+                    averageHeartRate: raw.averageHeartRate,
+                    zoneBreakdown: raw.heartRateZones,
+                    config: config
+                )
+            } else {
+                intensity = config.intensityMultiplier(averageHeartRate: raw.averageHeartRate)
+            }
+
+            if stat == .strength, let split = raw.muscleSplit ?? raw.loggedSets.first?.exercise.split {
+                state.lastTrainedBySplit[split] = max(state.lastTrainedBySplit[split] ?? raw.endedAt, raw.endedAt)
+                if state.lastWorkoutAt == nil || raw.endedAt >= (state.lastWorkoutAt ?? .distantPast) {
+                    state.lastCompletedSplit = split
+                }
+            }
 
             let delta: Double
             if stat == .focus {
@@ -565,9 +735,19 @@ public struct OverloadEngine: Sendable {
             delta = min(delta, cap)
         }
 
+        let stressDrop = RecoveryEngine.evaluateStressDropBonus(
+            startHeartRate: workout.startHeartRate,
+            endHeartRate: workout.endHeartRate,
+            config: config.recovery
+        )
+        if let stressDrop {
+            delta += stressDrop.focusProgressBonus
+        }
+
         let leveledUp = LevelCurve.advanceStatProgress(&focusProg, by: delta)
         let extraMult = workout.isBackfilled ? config.backfillXPMultiplier : 1.0
         let baseXP = (workout.durationMinutes * profile.baseXPPerMinute * extraMult).rounded()
+            + (stressDrop?.xpBonus ?? 0)
         focusProg.totalXP += baseXP
         focusProg.lastTrainedAt = timestamp
         state.stats[.focus] = focusProg
@@ -602,7 +782,8 @@ public struct OverloadEngine: Sendable {
             previousRank: prevRank,
             newRank: state.playerRank,
             newlyUnlockedAchievements: unlocked,
-            updatedWindow: nil
+            updatedWindow: nil,
+            stressDropBonus: stressDrop
         )
     }
 

@@ -80,9 +80,33 @@ Captured from the watchOS 11 and iOS 18 Simulators using deterministic demo scen
 ### Three Core Stats & 360° Rings
 | Stat | Accent | Icon | Role | Window & Decay |
 | --- | --- | --- | --- | --- |
-| **Strength** (`Strength Workout`) | `#FBB4D0` Pink | Heart | Health & muscle via logged sets or HealthKit strength workouts | Independent window, cooldown & decay |
-| **Cardio** (`Cardio Workout`) | `#85ECDA` Mint | Lightning | Stamina & endurance via running, cycling, swimming, rowing, walking & heavy bag | Independent window, cooldown & decay |
-| **Focus** (`Focus`) | `#B799FF` Lavender | Eye | Permanent calm & concentration via meditation, yoga & skill sports | **Permanent** — no window, no cooldown, no decay |
+| **Strength** (`Strength Workout`) | `#FBB4D0` Pink | Heart | Live Watch `HKWorkoutSession` lifting with Push / Pull / Legs / Core split rotation (48h rest) & variety padlocks | Independent window, cooldown & decay |
+| **Cardio** (`Cardio Workout`) | `#85ECDA` Mint | Lightning | Auto-detected Apple Health workouts (run, walk, cycle, swim, row, HIIT, boxing/kickboxing, elliptical, stairs) scaled by duration, active energy & HR Zone 2+ | Independent window, cooldown & decay |
+| **Focus** (`Focus`) | `#B799FF` Lavender | Eye | Permanent meditation, yoga, and skill XP (mindful minutes count toward Focus). No window, no decay. |
+
+---
+
+## Apple Health Data & Privacy
+
+**100% on-device privacy:** Overload has no backend servers, no accounts, no analytics, and no network telemetry. All HealthKit reads, 14-day baselines, workout scoring, and SwiftData persistence stay exclusively on your Apple Watch and paired iPhone.
+
+### What Apple Health Data Is Used per Stat
+
+| Stat | HealthKit Data Read | HealthKit Data Written | How It Scores |
+| --- | --- | --- | --- |
+| **Strength** | Workouts (`traditionalStrengthTraining`, `functionalStrengthTraining`, `coreTraining`), Heart Rate, Active Energy | Strength workouts (`HKWorkoutSession` + `HKLiveWorkoutBuilder`) with `overload_muscle_split` metadata (`push`, `pull`, `legs`, `core`) | Rotates Push / Pull / Legs / Core while avoiding splits trained in the last 48h. Logging ~3 distinct exercises (with per-window variety lockout) fills the 33.3% slice past the white tick. |
+| **Cardio** | Workouts (`running`, `walking`, `hiking`, `cycling`, `swimming`, `rowing`, `paddleSports`, `highIntensityIntervalTraining`, `boxing`, `kickboxing`, `elliptical`, `stairClimbing`, `stairs`, `stepTraining`), Heart Rate samples, Active Energy, Distance | Live Cardio workouts started inside Overload | Observed via `HKObserverQuery` + `HKAnchoredObjectQuery` (with background delivery where allowed) and deduplicated by HealthKit `UUID`. Scales by duration, active calories, and time in **HR Zone 2+** (60%+ max HR). Boxing/kickboxing caps at 50% of a Cardio window. |
+| **Focus** | Mindful Minutes (`mindfulSession`) | Mindful Sessions when completing Meditation on Watch | Permanent XP with no window or decay. Recovery readouts and guided breathing ship in a follow-up increment. |
+
+---
+
+## How to Test on a Real Apple Watch
+
+Use this checklist after sideloading `OverloadWatch` (and optionally `OverloadCompanion`) onto your Watch and iPhone:
+
+- [ ] **1. Grant Apple Health permissions on the Watch:** Launch Overload on your Apple Watch (no iPhone needed). On the **Connect Apple Health** onboarding screen, tap **Allow Apple Health** and enable the requested categories (Workouts, Heart Rate, Active Energy, Distance, Mindful Minutes). Confirm the **Last synced** timestamp updates.
+- [ ] **2. Log a Push Strength session:** Tap the **Strength** card. Confirm today's suggested split (select **Push** if not already suggested) and tap **Start Push Session**. While live HR and calories stream, swipe right to the **Push Sets** page and log sets across 3 distinct Push exercises (e.g. Bench Press, Shoulder Press, Dips) — verify each exercise locks after use and the ring crosses the white tick. Swipe left to **End & Lock In**, confirm the Strength ring turns crisp white (*"Session complete. Rest and recover."*), and verify the workout appears in Apple Health Fitness. Re-opening Strength should avoid suggesting Push for the next 48 hours.
+- [ ] **3. Record a short run in Apple's Workout app and watch Cardio credit it:** Open Apple's built-in **Workout** app on your Watch and record a short Outdoor/Indoor Run (even 3–5 minutes with HR in Zone 2+). End the run, return to **Overload**, and watch the **Cardio** ring auto-credit it (or tap **Sync Now** to trigger an immediate anchored sync). Tap **Sync Now** a second time to verify HealthKit `UUID` deduplication does not double-credit the run.
 
 ### Circle-Filling, Workout Window & Cooldown Loop
 - **33.3% (120°) Slice per Window:** Each open Strength or Cardio window renders a dark `#222428` ring track, your earned arc in the stat color, a translucent (~35%) target band covering the next `33.3%` slice of the level, and a **crisp white radial tick mark (`#FFFFFF`)** at the end of that slice. Three completed windows advance a stat by a full level (`Level 1/4` → `4/4`, with data-driven support for `5/5` Peak).
@@ -106,15 +130,15 @@ overload-watch/
 ├── Packages/
 │   └── OverloadCore/                 # Pure-Swift 6 domain package (Foundation only; Linux & macOS)
 │       ├── Sources/OverloadCore/
-│       │   ├── Models/               # Stat, ActivityType, StrengthExercise, WorkoutRecord, WorkoutWindow, PlayerState
-│       │   ├── Config/               # OverloadConfig (Codable JSON-tunable curves, windows, overload, decay, achievements)
-│       │   └── Engine/               # OverloadEngine, WindowScheduler, ProgressiveOverloadEngine, LevelCurve, AchievementEngine
-│       └── Tests/OverloadCoreTests/  # Swift Testing unit suite (30 tests across 5 suites)
+│       │   ├── Models/               # Stat, ActivityType, StrengthExercise, MuscleSplit, RecoveryMetrics, WorkoutRecord, WorkoutWindow, PlayerState
+│       │   ├── Config/               # OverloadConfig (Codable JSON-tunable curves, windows, overload, decay, recovery, achievements)
+│       │   └── Engine/               # OverloadEngine, WindowScheduler, ProgressiveOverloadEngine, RecoveryEngine, SplitRotationEngine, HeartRateZoneScorer, FeedbackMapper, LevelCurve, AchievementEngine
+│       └── Tests/OverloadCoreTests/  # Swift Testing unit suite (43 tests across 7 suites)
 ├── Apps/
 │   ├── Shared/
-│   │   ├── CoreUI/                   # OverloadTheme, OverloadRingView, WorkoutWindowSubCardView, WidgetSnapshot, formatters
-│   │   └── Services/                 # SwiftData models, OverloadStore, HealthKitManager, WatchConnectivityBridge
-│   ├── OverloadWatch/                # Primary watchOS 11+ standalone SwiftUI app + HKWorkoutSession live HUD + set logger + haptics
+│   │   ├── CoreUI/                   # OverloadTheme, OverloadRingView, WorkoutWindowSubCardView, HealthOnboardingView, WidgetSnapshot, formatters
+│   │   └── Services/                 # SwiftData models, OverloadStore, HealthSyncService, SoundEngine, WatchConnectivityBridge, DemoScene
+│   ├── OverloadWatch/                # Primary watchOS 11+ standalone SwiftUI app + HKWorkoutSession live HUD + split set logger + haptics
 │   ├── OverloadWatchWidgets/         # WidgetKit watchOS complications (Circular, Rectangular, Corner, Inline)
 │   └── OverloadCompanion/            # iOS 18+ companion app (Dashboard, Set Logger, Swift Charts History, Achievements)
 ├── Config/

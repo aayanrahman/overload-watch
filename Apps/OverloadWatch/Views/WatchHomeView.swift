@@ -8,6 +8,7 @@ struct WatchHomeView: View {
     @Bindable var workoutManager: LiveWorkoutManager
 
     @State private var pickerStatFilter: Stat?
+    @State private var loggerInitialSplit: MuscleSplit?
     @State private var showingActivityPicker = false
     @State private var showingStrengthLogger = false
     @State private var showingLiveWorkout = false
@@ -34,10 +35,11 @@ struct WatchHomeView: View {
                                 WatchStatsDetailView(
                                     stat: stat,
                                     store: store,
-                                    onStartLiveActivity: { activity in
-                                        launchLiveWorkout(activity)
+                                    onStartLiveActivity: { activity, split in
+                                        launchLiveWorkout(activity, muscleSplit: split)
                                     },
-                                    onOpenStrengthLogger: {
+                                    onOpenStrengthLogger: { split in
+                                        loggerInitialSplit = split
                                         showingStrengthLogger = true
                                     },
                                     onSummary: { summary in
@@ -62,9 +64,10 @@ struct WatchHomeView: View {
                         HStack(spacing: 6) {
                             Button {
                                 WatchHaptics.tap()
-                                showingStrengthLogger = true
+                                let suggested = store.suggestedStrengthSplit(at: now).recommended
+                                launchLiveWorkout(.strengthTraining, muscleSplit: suggested)
                             } label: {
-                                Label("Sets", systemImage: "dumbbell.fill")
+                                Label("Lift", systemImage: "dumbbell.fill")
                                     .font(.system(.caption2, design: .rounded, weight: .bold))
                                     .frame(maxWidth: .infinity)
                             }
@@ -86,6 +89,35 @@ struct WatchHomeView: View {
                             .foregroundStyle(Color.black)
                         }
 
+                        // Sync Now & Last Synced
+                        Button {
+                            Task {
+                                await store.syncNow()
+                            }
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: "arrow.triangle.2.circlepath")
+                                    .font(.caption2)
+                                    .foregroundStyle(OverloadTheme.cardio)
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(store.isSyncingHealthKit ? "Syncing Health..." : "Sync Now")
+                                        .font(.system(.caption2, weight: .semibold))
+                                        .foregroundStyle(OverloadTheme.textPrimary)
+                                    if let syncedAt = store.lastSyncedAt {
+                                        Text("Synced \(syncedAt.formatted(.relative(presentation: .named)))")
+                                            .font(.system(size: 8))
+                                            .foregroundStyle(OverloadTheme.textMuted)
+                                    }
+                                }
+                                Spacer()
+                            }
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 6)
+                            .background(OverloadTheme.surface, in: RoundedRectangle(cornerRadius: 10))
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(store.isSyncingHealthKit)
+
                         Toggle(isOn: $store.isSoundEnabled) {
                             Label("Sound Effects", systemImage: store.isSoundEnabled ? "speaker.wave.2.fill" : "speaker.slash.fill")
                                 .font(.system(.caption2, weight: .medium))
@@ -105,7 +137,7 @@ struct WatchHomeView: View {
                 }
             }
             .sheet(isPresented: $showingStrengthLogger) {
-                StrengthSetLoggerView(store: store)
+                StrengthSetLoggerView(store: store, initialSplit: loggerInitialSplit)
             }
             .sheet(isPresented: $showingActivityPicker) {
                 ActivityPickerView(
@@ -113,7 +145,12 @@ struct WatchHomeView: View {
                     state: store.playerState
                 ) { activity in
                     showingActivityPicker = false
-                    launchLiveWorkout(activity)
+                    if activity.primaryStat == .strength {
+                        let split = store.suggestedStrengthSplit().recommended
+                        launchLiveWorkout(activity, muscleSplit: split)
+                    } else {
+                        launchLiveWorkout(activity, muscleSplit: nil)
+                    }
                 }
             }
             .fullScreenCover(isPresented: $showingLiveWorkout) {
@@ -139,10 +176,10 @@ struct WatchHomeView: View {
         }
     }
 
-    private func launchLiveWorkout(_ activity: ActivityType) {
+    private func launchLiveWorkout(_ activity: ActivityType, muscleSplit: MuscleSplit? = nil) {
         Task {
             await store.requestHealthKitAuthorization()
-            await workoutManager.start(activity: activity)
+            await workoutManager.start(activity: activity, muscleSplit: muscleSplit)
             showingLiveWorkout = true
         }
     }

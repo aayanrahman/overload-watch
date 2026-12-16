@@ -21,9 +21,9 @@
 	<key>CFBundleVersion</key>
 	<string>$(CURRENT_PROJECT_VERSION)</string>
 	<key>NSHealthShareUsageDescription</key>
-	<string>Overload reads your workouts, heart rate, active calories, distance, and mindful sessions to track your Strength, Cardio, and Focus progression.</string>
+	<string>Overload reads workouts, heart rate, active calories, distance, and mindful minutes on-device to score your Strength, Cardio, and Focus rings. Nothing leaves your device.</string>
 	<key>NSHealthUpdateUsageDescription</key>
-	<string>Overload saves completed workouts and mindful sessions to Apple Health.</string>
+	<string>Overload saves Strength, Cardio, and Guided Breathing mindful sessions directly to Apple Health on your device.</string>
 	<key>OVERLOAD_APP_GROUP_ID</key>
 	<string>$(OVERLOAD_APP_GROUP_ID)</string>
 	<key>UIApplicationSceneManifest</key>

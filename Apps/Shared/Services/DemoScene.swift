@@ -212,6 +212,13 @@ public enum DemoScene: String, Sendable, CaseIterable {
                 .strength: strengthWindow,
                 .cardio: cardioWindow,
             ],
+            lastTrainedBySplit: [
+                .pull: now.addingTimeInterval(-26 * 3600),
+                .legs: now.addingTimeInterval(-72 * 3600),
+                .core: now.addingTimeInterval(-96 * 3600),
+            ],
+            lastCompletedSplit: .pull,
+            lastHealthSyncAt: now.addingTimeInterval(-240),
             totalXP: totalXP,
             playerLevel: playerEval.level,
             xpIntoPlayerLevel: playerEval.xpIntoLevel,

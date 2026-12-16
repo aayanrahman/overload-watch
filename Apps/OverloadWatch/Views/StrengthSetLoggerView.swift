@@ -1,15 +1,20 @@
 import OverloadCore
 import SwiftUI
 
-/// Quick watchOS Strength set logger enforcing per-window equipment variety lockout.
-/// After logging a set on an exercise, that station displays a padlock until the next window.
+/// Quick watchOS Strength set logger organized by muscle-group split (Push / Pull / Legs / Core)
+/// with 48-hour split rotation suggestion and per-window equipment variety lockout.
 struct StrengthSetLoggerView: View {
     @Bindable var store: OverloadStore
     @Environment(\.dismiss) private var dismiss
 
+    @State private var selectedSplit: MuscleSplit
     @State private var feedbackMessage: String?
     @State private var didLockInWindow = false
-    @State private var didLevelUp = false
+
+    init(store: OverloadStore, initialSplit: MuscleSplit? = nil) {
+        self.store = store
+        self._selectedSplit = State(initialValue: initialSplit ?? store.suggestedStrengthSplit().recommended)
+    }
 
     var body: some View {
         let state = store.playerState
@@ -17,20 +22,21 @@ struct StrengthSetLoggerView: View {
         let window = state.window(for: .strength)
         let isResting = window?.state.showsLockedWhiteRing == true
         let lockedSet = window?.lockedExercises ?? []
+        let suggestion = store.suggestedStrengthSplit()
 
         ScrollView {
-            VStack(spacing: 10) {
+            VStack(spacing: 8) {
                 // Live Strength ring header
                 HStack(spacing: 10) {
                     OverloadRingView(
                         stat: .strength,
                         progress: progress,
                         window: window,
-                        diameter: 54
+                        diameter: 52
                     )
 
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("Strength Sets")
+                        Text("\(selectedSplit.displayName) Sets")
                             .font(.system(.subheadline, weight: .semibold))
                             .foregroundStyle(OverloadTheme.strength)
                         Text(progress.levelLabel)
@@ -50,8 +56,39 @@ struct StrengthSetLoggerView: View {
                     }
                     Spacer(minLength: 0)
                 }
-                .padding(10)
+                .padding(9)
                 .background(OverloadTheme.surface, in: RoundedRectangle(cornerRadius: 12))
+
+                // Split selector (Push / Pull / Legs / Core)
+                HStack(spacing: 4) {
+                    ForEach(MuscleSplit.allCases) { split in
+                        let isSelected = selectedSplit == split
+                        let resting48h = suggestion.isResting(split)
+                        Button {
+                            WatchHaptics.tap()
+                            selectedSplit = split
+                        } label: {
+                            Text(split.displayName)
+                                .font(.system(size: 9, weight: .bold, design: .rounded))
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 5)
+                                .background(
+                                    isSelected ? OverloadTheme.strength : OverloadTheme.surfaceElevated,
+                                    in: RoundedRectangle(cornerRadius: 8)
+                                )
+                                .foregroundStyle(
+                                    isSelected ? Color.black : (resting48h ? OverloadTheme.textMuted : OverloadTheme.textPrimary)
+                                )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+
+                Text(selectedSplit.muscleGroupsSubtitle + (suggestion.recommended == selectedSplit ? " · Suggested" : ""))
+                    .font(.system(size: 9))
+                    .foregroundStyle(OverloadTheme.textMuted)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 4)
 
                 if let feedbackMessage {
                     Text(feedbackMessage)
@@ -83,13 +120,7 @@ struct StrengthSetLoggerView: View {
                     }
                     .buttonStyle(.bordered)
                 } else {
-                    Text("Rotate exercises — each station locks after use")
-                        .font(.system(size: 9))
-                        .foregroundStyle(OverloadTheme.textMuted)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 4)
-
-                    ForEach(StrengthExercise.allCases) { exercise in
+                    ForEach(selectedSplit.exercises) { exercise in
                         let isLocked = lockedSet.contains(exercise)
 
                         Button {
@@ -149,7 +180,6 @@ struct StrengthSetLoggerView: View {
             if lockedIn {
                 didLockInWindow = true
                 if let levelUp {
-                    didLevelUp = true
                     feedbackMessage = "Reached Level \(levelUp.upperBound)! Rest and recover."
                 } else {
                     feedbackMessage = "Session locked in! Rest and recover."
@@ -165,6 +195,9 @@ struct StrengthSetLoggerView: View {
     }
 
     private func setSubtitle(for exercise: StrengthExercise) -> String {
+        if exercise == .plank {
+            return "3 × \(exercise.defaultReps)s hold"
+        }
         if exercise.isBodyweight {
             return "3 × \(exercise.defaultReps) reps"
         }

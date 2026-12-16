@@ -184,6 +184,42 @@ public struct AchievementDefinition: Codable, Sendable, Equatable, Hashable, Ide
     }
 }
 
+/// Focus recovery baseline, daily recovery bonus, and stress-drop bonus configuration.
+public struct RecoveryBonusConfig: Codable, Sendable, Equatable, Hashable {
+    /// Rolling window in days for resting HR & HRV baselines (default 14 days).
+    public let baselineWindowDays: Int
+    /// Permanent Focus ring progress awarded once per day when RHR <= baseline or HRV > baseline.
+    public let dailyRecoveryFocusBonus: Double
+    /// Player & Focus XP awarded with the daily recovery bonus.
+    public let dailyRecoveryXPBonus: Double
+    /// Minimum HR drop (BPM) during a Focus session to qualify for the stress-drop bonus.
+    public let minimumStressDropBPM: Double
+    /// Maximum extra Focus ring progress from a session stress-drop bonus.
+    public let maxStressDropFocusBonus: Double
+    /// Maximum extra XP from a session stress-drop bonus.
+    public let maxStressDropXPBonus: Double
+    /// Default estimated max heart rate (BPM) used for HR Zone 2+ Cardio scoring.
+    public let estimatedMaxHeartRate: Double
+
+    public init(
+        baselineWindowDays: Int = 14,
+        dailyRecoveryFocusBonus: Double = 0.08,
+        dailyRecoveryXPBonus: Double = 60,
+        minimumStressDropBPM: Double = 3.0,
+        maxStressDropFocusBonus: Double = 0.06,
+        maxStressDropXPBonus: Double = 40,
+        estimatedMaxHeartRate: Double = 190
+    ) {
+        self.baselineWindowDays = max(1, baselineWindowDays)
+        self.dailyRecoveryFocusBonus = min(max(dailyRecoveryFocusBonus, 0), 0.5)
+        self.dailyRecoveryXPBonus = max(0, dailyRecoveryXPBonus)
+        self.minimumStressDropBPM = max(1, minimumStressDropBPM)
+        self.maxStressDropFocusBonus = min(max(maxStressDropFocusBonus, 0), 0.3)
+        self.maxStressDropXPBonus = max(0, maxStressDropXPBonus)
+        self.estimatedMaxHeartRate = max(120, estimatedMaxHeartRate)
+    }
+}
+
 /// Root data-driven configuration for the entire Overload engine.
 public struct OverloadConfig: Codable, Sendable, Equatable {
     public let schemaVersion: Int
@@ -196,6 +232,7 @@ public struct OverloadConfig: Codable, Sendable, Equatable {
     public let progressiveOverload: ProgressiveOverloadConfig
     public let decay: DecayConfig
     public let streak: StreakConfig
+    public let recovery: RecoveryBonusConfig
     public let achievements: [AchievementDefinition]
     public let heartRateIntensityFloor: Double
     public let heartRateIntensityCeiling: Double
@@ -203,7 +240,7 @@ public struct OverloadConfig: Codable, Sendable, Equatable {
     public let backfillXPMultiplier: Double
 
     public init(
-        schemaVersion: Int = 2,
+        schemaVersion: Int = 3,
         defaultMaxStatLevel: Int = 4,
         peakMaxStatLevel: Int = 5,
         playerLevelCurve: LevelCurveConfig,
@@ -213,6 +250,7 @@ public struct OverloadConfig: Codable, Sendable, Equatable {
         progressiveOverload: ProgressiveOverloadConfig,
         decay: DecayConfig,
         streak: StreakConfig,
+        recovery: RecoveryBonusConfig = RecoveryBonusConfig(),
         achievements: [AchievementDefinition],
         heartRateIntensityFloor: Double = 115,
         heartRateIntensityCeiling: Double = 175,
@@ -229,6 +267,7 @@ public struct OverloadConfig: Codable, Sendable, Equatable {
         self.progressiveOverload = progressiveOverload
         self.decay = decay
         self.streak = streak
+        self.recovery = recovery
         self.achievements = achievements
         self.heartRateIntensityFloor = heartRateIntensityFloor
         self.heartRateIntensityCeiling = max(heartRateIntensityFloor + 1, heartRateIntensityCeiling)
@@ -339,6 +378,24 @@ public struct OverloadConfig: Codable, Sendable, Equatable {
             baseMinutesForFullSlice: 22,
             baseXPPerMinute: 12
         ),
+        .hiit: ActivityProfile(
+            activity: .hiit,
+            primaryStat: .cardio,
+            baseMinutesForFullSlice: 18,
+            baseXPPerMinute: 14
+        ),
+        .elliptical: ActivityProfile(
+            activity: .elliptical,
+            primaryStat: .cardio,
+            baseMinutesForFullSlice: 24,
+            baseXPPerMinute: 10
+        ),
+        .stairClimbing: ActivityProfile(
+            activity: .stairClimbing,
+            primaryStat: .cardio,
+            baseMinutesForFullSlice: 20,
+            baseXPPerMinute: 12
+        ),
         // Strength (Health & Muscle)
         .strengthTraining: ActivityProfile(
             activity: .strengthTraining,
@@ -353,6 +410,14 @@ public struct OverloadConfig: Codable, Sendable, Equatable {
             baseXPPerMinute: 12
         ),
         // Focus (Permanent, No Window)
+        .breathing: ActivityProfile(
+            activity: .breathing,
+            primaryStat: .focus,
+            baseMinutesForFullSlice: 5,
+            baseXPPerMinute: 10,
+            focusProgressPerMinute: 0.015,
+            maxFocusProgressPerSession: 0.25
+        ),
         .meditation: ActivityProfile(
             activity: .meditation,
             primaryStat: .focus,

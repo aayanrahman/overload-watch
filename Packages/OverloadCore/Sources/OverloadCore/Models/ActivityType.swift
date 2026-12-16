@@ -9,12 +9,16 @@ public enum ActivityType: String, CaseIterable, Codable, Sendable, Hashable, Ide
     case swimming
     case boxing
     case rowing
+    case hiit
+    case elliptical
+    case stairClimbing
 
     // Strength (Health & Muscle)
     case strengthTraining
     case functionalStrength
 
     // Focus (Permanent, No Window)
+    case breathing
     case meditation
     case yoga
     case skillSport
@@ -29,8 +33,12 @@ public enum ActivityType: String, CaseIterable, Codable, Sendable, Hashable, Ide
         case .swimming: "Swimming"
         case .boxing: "Heavy Bag / Boxing"
         case .rowing: "Rowing"
+        case .hiit: "HIIT"
+        case .elliptical: "Elliptical"
+        case .stairClimbing: "Stairs"
         case .strengthTraining: "Strength Sets"
         case .functionalStrength: "Functional Strength"
+        case .breathing: "Guided Breathing"
         case .meditation: "Meditation"
         case .yoga: "Yoga & Mobility"
         case .skillSport: "Skill Sport"
@@ -39,11 +47,11 @@ public enum ActivityType: String, CaseIterable, Codable, Sendable, Hashable, Ide
 
     public var primaryStat: Stat {
         switch self {
-        case .running, .walking, .cycling, .swimming, .boxing, .rowing:
+        case .running, .walking, .cycling, .swimming, .boxing, .rowing, .hiit, .elliptical, .stairClimbing:
             .cardio
         case .strengthTraining, .functionalStrength:
             .strength
-        case .meditation, .yoga, .skillSport:
+        case .breathing, .meditation, .yoga, .skillSport:
             .focus
         }
     }
@@ -56,8 +64,12 @@ public enum ActivityType: String, CaseIterable, Codable, Sendable, Hashable, Ide
         case .swimming: "figure.pool.swim"
         case .boxing: "figure.boxing"
         case .rowing: "figure.rower"
+        case .hiit: "figure.highintensity.intervaltraining"
+        case .elliptical: "figure.elliptical"
+        case .stairClimbing: "figure.stair.stepper"
         case .strengthTraining: "figure.strengthtraining.traditional"
         case .functionalStrength: "figure.strengthtraining.functional"
+        case .breathing: "wind"
         case .meditation: "brain.head.profile"
         case .yoga: "figure.mind.and.body"
         case .skillSport: "figure.golf"
@@ -72,8 +84,12 @@ public enum ActivityType: String, CaseIterable, Codable, Sendable, Hashable, Ide
         case .swimming: "Full-body pool or open water"
         case .boxing: "Explosive heavy bag rounds (capped per window)"
         case .rowing: "Full-body cardio drive"
+        case .hiit: "High-intensity cardio intervals"
+        case .elliptical: "Low-impact Zone 2+ aerobic flow"
+        case .stairClimbing: "Vertical endurance & leg drive"
         case .strengthTraining: "Barbell, dumbbell & machine sets"
         case .functionalStrength: "Kettlebells, bodyweight & circuits"
+        case .breathing: "Guided breathwork & stress drop"
         case .meditation: "Mindful breath & calm (+1.2% / min)"
         case .yoga: "Mobility, flow & concentration"
         case .skillSport: "Golf, climbing, archery & precision"
@@ -85,67 +101,110 @@ public enum ActivityType: String, CaseIterable, Codable, Sendable, Hashable, Ide
     }
 }
 
-/// Specific strength movements supporting logged sets and per-window equipment variety lockout.
+/// Specific strength movements supporting logged sets, muscle-group splits, and per-window equipment variety lockout.
 public enum StrengthExercise: String, CaseIterable, Codable, Sendable, Hashable, Identifiable {
+    // Push (Chest, Shoulders, Triceps)
     case benchPress
-    case deadlift
-    case squat
     case shoulderPress
+    case dip
+    case inclinePress
+    case tricepExtension
+
+    // Pull (Back, Biceps)
+    case deadlift
     case latPulldown
     case dumbbellRow
-    case kettlebellSwing
     case pullUp
-    case dip
     case bicepCurl
+
+    // Legs (Quads, Hamstrings, Glutes, Calves)
+    case squat
     case legPress
     case hipThrust
+    case kettlebellSwing
+    case calfRaise
+
+    // Core (Abs, Obliques, Stability)
+    case plank
+    case hangingLegRaise
+    case cableCrunch
+    case russianTwist
 
     public var id: String { rawValue }
+
+    public var split: MuscleSplit {
+        switch self {
+        case .benchPress, .shoulderPress, .dip, .inclinePress, .tricepExtension:
+            .push
+        case .deadlift, .latPulldown, .dumbbellRow, .pullUp, .bicepCurl:
+            .pull
+        case .squat, .legPress, .hipThrust, .kettlebellSwing, .calfRaise:
+            .legs
+        case .plank, .hangingLegRaise, .cableCrunch, .russianTwist:
+            .core
+        }
+    }
 
     public var displayName: String {
         switch self {
         case .benchPress: "Bench Press"
-        case .deadlift: "Deadlift"
-        case .squat: "Squat"
         case .shoulderPress: "Shoulder Press"
+        case .dip: "Dips"
+        case .inclinePress: "Incline Press"
+        case .tricepExtension: "Tricep Pushdown"
+        case .deadlift: "Deadlift"
         case .latPulldown: "Lat Pulldown"
         case .dumbbellRow: "Dumbbell Row"
-        case .kettlebellSwing: "Kettlebell Swings"
         case .pullUp: "Pull-Ups"
-        case .dip: "Dips"
         case .bicepCurl: "Curls"
+        case .squat: "Squat"
         case .legPress: "Leg Press"
         case .hipThrust: "Hip Thrust"
+        case .kettlebellSwing: "Kettlebell Swings"
+        case .calfRaise: "Calf Raise"
+        case .plank: "Plank Hold"
+        case .hangingLegRaise: "Hanging Leg Raise"
+        case .cableCrunch: "Cable Crunch"
+        case .russianTwist: "Russian Twist"
         }
     }
 
     public var symbolName: String {
         switch self {
-        case .pullUp, .dip: "figure.gymnastics"
+        case .pullUp, .dip, .hangingLegRaise: "figure.gymnastics"
         case .kettlebellSwing: "figure.strengthtraining.functional"
+        case .plank, .cableCrunch, .russianTwist: "figure.core.training"
         default: "dumbbell.fill"
         }
     }
 
     public var isBodyweight: Bool {
-        self == .pullUp || self == .dip
+        switch self {
+        case .pullUp, .dip, .plank, .hangingLegRaise, .russianTwist:
+            true
+        default:
+            false
+        }
     }
 
     /// Suggested default working load (kg) for quick logging on Apple Watch.
     public var defaultLoadKg: Double {
         switch self {
         case .benchPress: 60
+        case .inclinePress: 50
+        case .tricepExtension: 25
         case .deadlift: 100
         case .squat: 80
         case .shoulderPress: 30
         case .latPulldown: 50
         case .dumbbellRow: 24
         case .kettlebellSwing: 16
-        case .pullUp: 0
-        case .dip: 0
+        case .pullUp, .dip, .plank, .hangingLegRaise, .russianTwist: 0
         case .bicepCurl: 16
         case .legPress: 140
         case .hipThrust: 80
+        case .calfRaise: 60
+        case .cableCrunch: 30
         }
     }
 
@@ -155,6 +214,10 @@ public enum StrengthExercise: String, CaseIterable, Codable, Sendable, Hashable,
         case .kettlebellSwing: 14
         case .pullUp: 8
         case .dip: 10
+        case .calfRaise, .cableCrunch: 15
+        case .plank: 60
+        case .hangingLegRaise: 12
+        case .russianTwist: 20
         default: 8
         }
     }

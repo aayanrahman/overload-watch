@@ -156,28 +156,50 @@ struct ProfileView: View {
                 }
             }
 
-            // HealthKit Backfill
-            Button {
-                Task {
-                    await store.backfillFromHealthKit(days: 30)
-                }
-            } label: {
-                HStack {
-                    if store.isSyncingHealthKit {
-                        ProgressView()
-                    } else {
-                        Image(systemName: "heart.text.square.fill")
+            // Manual Sync Now + Last Synced timestamp
+            VStack(alignment: .leading, spacing: 6) {
+                Button {
+                    Task {
+                        await store.syncNow()
                     }
-                    Text(store.isSyncingHealthKit ? "Backfilling Workouts..." : "Backfill Past 30 Days from Apple Health")
-                        .font(.footnote.weight(.semibold))
-                    Spacer()
+                } label: {
+                    HStack {
+                        if store.isSyncingHealthKit {
+                            ProgressView()
+                        } else {
+                            Image(systemName: "arrow.triangle.2.circlepath")
+                        }
+                        Text(store.isSyncingHealthKit ? "Syncing Apple Health..." : "Sync Now")
+                            .font(.footnote.weight(.semibold))
+                        Spacer()
+                        if let syncedAt = store.lastSyncedAt {
+                            Text(syncedAt.formatted(.relative(presentation: .named)))
+                                .font(.caption2.weight(.medium))
+                                .opacity(0.75)
+                        }
+                    }
+                    .padding(.vertical, 4)
                 }
-                .padding(.vertical, 4)
+                .buttonStyle(.borderedProminent)
+                .tint(OverloadTheme.cardio)
+                .foregroundStyle(Color.black)
+                .disabled(store.isSyncingHealthKit)
+
+                HStack {
+                    Text(store.lastSyncedAt.map { "Last synced \($0.formatted(date: .abbreviated, time: .shortened))" } ?? "Not synced with Apple Health yet")
+                        .font(.caption2)
+                        .foregroundStyle(OverloadTheme.textMuted)
+                    Spacer()
+                    Button("30d Backfill") {
+                        Task {
+                            await store.backfillFromHealthKit(days: 30)
+                        }
+                    }
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(OverloadTheme.cardio)
+                    .disabled(store.isSyncingHealthKit)
+                }
             }
-            .buttonStyle(.borderedProminent)
-            .tint(OverloadTheme.cardio)
-            .foregroundStyle(Color.black)
-            .disabled(store.isSyncingHealthKit)
 
             // Rest / Injury Freeze Toggle
             HStack {
@@ -278,6 +300,7 @@ private struct CompanionStatDetailSheet: View {
     @Bindable var store: OverloadStore
     @Environment(\.dismiss) private var dismiss
     @State private var feedback: String?
+    @State private var selectedSplit: MuscleSplit?
 
     var body: some View {
         let state = store.playerState
@@ -285,6 +308,8 @@ private struct CompanionStatDetailSheet: View {
         let window = state.window(for: stat)
         let accent = OverloadTheme.color(for: stat)
         let isResting = window?.state.showsLockedWhiteRing == true
+        let splitSuggestion = store.suggestedStrengthSplit()
+        let activeSplit = selectedSplit ?? splitSuggestion.recommended
 
         NavigationStack {
             ScrollView {
@@ -337,15 +362,47 @@ private struct CompanionStatDetailSheet: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
 
-                    // Strength set quick-logger with equipment variety padlocks
+                    // Strength set quick-logger with muscle-group split rotation & equipment variety padlocks
                     if stat == .strength && !isResting {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text("Log Strength Sets (rotate equipment)")
-                                .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(OverloadTheme.strength)
+                        VStack(alignment: .leading, spacing: 10) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Suggested Split: \(splitSuggestion.recommended.displayName)")
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(OverloadTheme.strength)
+                                Text(splitSuggestion.reason)
+                                    .font(.caption)
+                                    .foregroundStyle(OverloadTheme.textMuted)
+                            }
+
+                            HStack(spacing: 8) {
+                                ForEach(MuscleSplit.allCases) { split in
+                                    let isSelected = activeSplit == split
+                                    let resting48h = splitSuggestion.isResting(split)
+                                    Button {
+                                        selectedSplit = split
+                                    } label: {
+                                        Text(split.displayName)
+                                            .font(.caption.weight(.bold))
+                                            .frame(maxWidth: .infinity)
+                                            .padding(.vertical, 7)
+                                            .background(
+                                                isSelected ? OverloadTheme.strength : OverloadTheme.surface,
+                                                in: RoundedRectangle(cornerRadius: 9)
+                                            )
+                                            .foregroundStyle(
+                                                isSelected ? Color.black : (resting48h ? OverloadTheme.textMuted : OverloadTheme.textPrimary)
+                                            )
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+
+                            Text("\(activeSplit.displayName) · \(activeSplit.muscleGroupsSubtitle)")
+                                .font(.caption)
+                                .foregroundStyle(OverloadTheme.textSecondary)
 
                             let locked = window?.lockedExercises ?? []
-                            ForEach(StrengthExercise.allCases) { exercise in
+                            ForEach(activeSplit.exercises) { exercise in
                                 let isLocked = locked.contains(exercise)
                                 Button {
                                     let rec = StrengthSetRecord(
@@ -427,11 +484,11 @@ private struct CompanionStatDetailSheet: View {
     private func rulebookCopy(for stat: Stat) -> String {
         switch stat {
         case .strength:
-            "Log distinct lifting movements or strength workouts during an open window to fill the 33% slice past the white tick. Three completed windows advance Strength by a full level. Rotate equipment after each set, finish before the window closes to lock in gains, and rest while the ring is white."
+            "Start a Strength session on Apple Watch with today's suggested split (Push, Pull, Legs, or Core — rotated with 48h rest) and log distinct exercises to fill the 33% slice past the white tick. Each station locks after use, and completed sessions save to Apple Health with split metadata."
         case .cardio:
-            "Train running, cycling, swimming, rowing, or heavy bag rounds while your Cardio window is open. Crossing the white tick locks in up to 33% of a level and starts your recovery cooldown. Heavy bag work caps halfway through a window — mix in another cardio mode to close the ring."
+            "Any run, walk, cycle, swim, row, HIIT, boxing/kickboxing, elliptical, or stair workout recorded in Apple's Workout app, third-party apps, or Overload auto-credits this ring — scaled by duration, active calories, and HR Zone 2+ time. Heavy bag work caps halfway through a window."
         case .focus:
-            "Build Focus permanently through meditation, mindful sessions, yoga, mobility, and concentration sports. Focus never uses a timed window, never enters cooldown, and never decays."
+            "Build Focus permanently through meditation, yoga, and skill sessions. Focus never decays and has no window."
         }
     }
 }
