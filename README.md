@@ -115,7 +115,7 @@ No paid Apple Developer account is needed to install and test Overload on your o
 ### Free Apple ID Limits
 - **7-day expiry:** Apps signed with a free Personal Team expire after **7 days** — reconnect your iPhone and press **Run** in Xcode to renew (your local data stays intact).
 - **3-app cap:** Apple limits free accounts to **3 sideloaded apps** per device at once.
-- **No App Groups:** Watch complications fall back to local storage gracefully without crashing.
+- **No App Groups:** On a free Personal Team, the 3-ring Smart Stack widget and complications detect that the App Group container is unavailable and fall back cleanly to placeholder preview data (no crashes, no CFPrefs warnings). Once a paid Apple Developer Team enables the **App Groups** capability on **OverloadWatch** and **OverloadWatchWidgets**, live ring progress and window timers appear automatically.
 
 ---
 
@@ -194,6 +194,5 @@ python3 scripts/generate-icon.py                  # Regenerate docs/icon.png and
 - 10 original glassy ting WAV cues + `WKHapticType` choreography, including `sessionComplete`, `ringClosed`, and non-overlapping `ringClosed → levelUp` sequencing
 - Hidden Watch Filming Demo Mode (`Play Scene` and `Play Missed Window`, isolated in-memory sandbox)
 - Window-closing warning (once per window, banner + local notification) and partial-progress reset on expiry
+- 3-ring Smart Stack widget & watchOS complications (circular, rectangular, corner, inline) with clean placeholder fallback on free Personal Teams and automatic live data when App Groups are enabled
 
-### Next
-- **Functional essentials** (3-ring Smart Stack widget & complication)
