@@ -470,6 +470,13 @@ public struct OverloadConfig: Codable, Sendable, Equatable {
             focusProgressPerMinute: 0.004,
             maxFocusProgressPerSession: 0.15
         ),
+        .otherWorkout: ActivityProfile(
+            activity: .otherWorkout,
+            primaryStat: .cardio,
+            baseMinutesForFullSlice: 40,
+            maxWindowShare: 0.50,
+            baseXPPerMinute: 6
+        ),
         .skillSport: ActivityProfile(
             activity: .skillSport,
             primaryStat: .focus,
