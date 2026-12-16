@@ -20,7 +20,9 @@ public enum RecoveryEngine {
         restingHRSamples: [BiometricSample],
         hrvSamples: [BiometricSample],
         respiratoryRateSamples: [BiometricSample] = [],
+        wristTemperatureSamples: [BiometricSample] = [],
         sleepHours: Double? = nil,
+        restorativeSleepHours: Double? = nil,
         windowDays: Int = 14,
         asOf now: Date
     ) -> RecoverySnapshot {
@@ -33,13 +35,19 @@ public enum RecoveryEngine {
         let validResp = respiratoryRateSamples
             .filter { $0.value > 0 && $0.recordedAt <= now }
             .sorted { $0.recordedAt < $1.recordedAt }
+        let validWristTemp = wristTemperatureSamples
+            .filter { $0.value > 0 && $0.recordedAt <= now }
+            .sorted { $0.recordedAt < $1.recordedAt }
 
         let latestRHR = validRHR.last?.value
         let latestHRV = validHRV.last?.value
         let latestResp = validResp.last?.value
+        let latestWristTemp = validWristTemp.last?.value
 
         let rhrBaseline = computeBaseline(samples: validRHR, windowDays: windowDays, asOf: now)
         let hrvBaseline = computeBaseline(samples: validHRV, windowDays: windowDays, asOf: now)
+        let respBaseline = computeBaseline(samples: validResp, windowDays: windowDays, asOf: now)
+        let wristTempBaseline = computeBaseline(samples: validWristTemp, windowDays: windowDays, asOf: now)
 
         return RecoverySnapshot(
             restingHeartRateBPM: latestRHR,
@@ -47,7 +55,11 @@ public enum RecoveryEngine {
             hrvSDNNMilliseconds: latestHRV,
             hrvBaselineMilliseconds: hrvBaseline,
             respiratoryRateBrPM: latestResp,
+            respiratoryRateBaselineBrPM: respBaseline,
+            wristTemperatureCelsius: latestWristTemp,
+            wristTemperatureBaselineCelsius: wristTempBaseline,
             sleepHoursLastNight: sleepHours.map { max(0, $0) },
+            restorativeSleepHoursLastNight: restorativeSleepHours.map { max(0, $0) },
             sampledAt: now
         )
     }
@@ -82,16 +94,25 @@ public enum RecoveryEngine {
 
     /// Human-readable reason describing why a snapshot qualified for the daily recovery bonus.
     public static func recoveryBonusReason(for snapshot: RecoverySnapshot) -> String? {
-        switch (snapshot.qualifiesForRestingHRBonus, snapshot.qualifiesForHRVBonus) {
-        case (true, true):
-            "Resting HR at/below baseline & HRV above baseline"
-        case (true, false):
-            "Resting HR at or below 14-day baseline"
-        case (false, true):
-            "HRV above 14-day baseline"
-        case (false, false):
-            nil
+        var reasons: [String] = []
+        if snapshot.qualifiesForRestingHRBonus && snapshot.qualifiesForHRVBonus {
+            reasons.append("Resting HR at/below baseline & HRV above baseline")
+        } else if snapshot.qualifiesForRestingHRBonus {
+            reasons.append("Resting HR at or below 14-day baseline")
+        } else if snapshot.qualifiesForHRVBonus {
+            reasons.append("HRV above 14-day baseline")
         }
+        if snapshot.qualifiesForSleepBonus, let sleep = snapshot.sleepHoursLastNight {
+            reasons.append(String(format: "%.1fh sleep", sleep))
+        }
+        if snapshot.qualifiesForRespiratoryBonus {
+            reasons.append("Respiratory rate at baseline")
+        }
+        if snapshot.qualifiesForWristTempBonus {
+            reasons.append("Wrist temperature steady")
+        }
+        guard !reasons.isEmpty else { return nil }
+        return reasons.joined(separator: " • ")
     }
 
     /// Deterministic UTC calendar day key (`YYYY-MM-DD`) used to award the daily recovery bonus at most once per day.
