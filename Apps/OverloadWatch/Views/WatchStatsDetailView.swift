@@ -48,6 +48,7 @@ struct WatchStatsDetailView: View {
                         closingWarningSeconds: store.engine.config.windowSchedule.closingWarningSeconds,
                         compact: true
                     )
+                }
 
                 // Primary action buttons
                 if !isResting {

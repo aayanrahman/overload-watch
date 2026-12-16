@@ -110,70 +110,41 @@ public final class HealthSyncService {
     ) async throws -> [WorkoutRecord] {
         guard isAvailable else { return [] }
 
-        let existingWorkoutAnchor = loadAnchor(forKey: workoutAnchorKey)
-        let existingMindfulAnchor = loadAnchor(forKey: mindfulAnchorKey)
+        let existingWorkoutAnchorData = UserDefaults.standard.data(forKey: workoutAnchorKey)
+        let existingMindfulAnchorData = UserDefaults.standard.data(forKey: mindfulAnchorKey)
+        let isInitialSync = existingWorkoutAnchorData == nil && existingMindfulAnchorData == nil
 
-        // First-time sync: fetch trailing window AND establish anchors so subsequent observer wakes are incremental.
-        if existingWorkoutAnchor == nil && existingMindfulAnchor == nil {
-            let workoutDescriptor = HKAnchoredObjectQueryDescriptor(
-                predicates: [HKSamplePredicate.workout()],
-                anchor: nil
-            )
-            let workoutResult = try await workoutDescriptor.result(for: healthStore)
-            saveAnchor(workoutResult.newAnchor, forKey: workoutAnchorKey)
-
-            let mindfulDescriptor = HKAnchoredObjectQueryDescriptor(
-                predicates: [HKSamplePredicate.categorySample(type: HKCategoryType(.mindfulSession))],
-                anchor: nil
-            )
-            let mindfulResult = try? await mindfulDescriptor.result(for: healthStore)
-            if let mindfulAnchor = mindfulResult?.newAnchor {
-                saveAnchor(mindfulAnchor, forKey: mindfulAnchorKey)
-            }
-
-            let cutoff = Date.now.addingTimeInterval(-Double(max(1, initialDays)) * 86_400)
-            let recentWorkouts = workoutResult.addedSamples.filter { $0.endDate >= cutoff }
-            var records: [WorkoutRecord] = []
-            for hkWorkout in recentWorkouts {
-                if let rec = await convert(hkWorkout, isBackfilled: true, maxHeartRate: estimatedMaxHeartRate) {
-                    records.append(rec)
-                }
-            }
-            if let mindfulSamples = mindfulResult?.addedSamples {
-                for sample in mindfulSamples where sample.endDate >= cutoff {
-                    records.append(convertMindfulSample(sample, isBackfilled: true))
-                }
-            }
-            return records.sorted { $0.endedAt < $1.endedAt }
+        let workoutBatch = try await Self.runAnchoredWorkoutQuery(
+            healthStore: healthStore,
+            anchorData: isInitialSync ? nil : existingWorkoutAnchorData
+        )
+        if let encoded = workoutBatch.newAnchorData {
+            UserDefaults.standard.set(encoded, forKey: workoutAnchorKey)
         }
 
-        // Incremental anchored fetch
-        var records: [WorkoutRecord] = []
-
-        let workoutDescriptor = HKAnchoredObjectQueryDescriptor(
-            predicates: [HKSamplePredicate.workout()],
-            anchor: existingWorkoutAnchor
+        let mindfulBatch = try? await Self.runAnchoredMindfulQuery(
+            healthStore: healthStore,
+            anchorData: isInitialSync ? nil : existingMindfulAnchorData
         )
-        let workoutResult = try await workoutDescriptor.result(for: healthStore)
-        saveAnchor(workoutResult.newAnchor, forKey: workoutAnchorKey)
+        if let encoded = mindfulBatch?.newAnchorData {
+            UserDefaults.standard.set(encoded, forKey: mindfulAnchorKey)
+        }
 
-        for hkWorkout in workoutResult.addedSamples {
-            if let rec = await convert(hkWorkout, isBackfilled: false, maxHeartRate: estimatedMaxHeartRate) {
+        let cutoff = isInitialSync
+            ? Date.now.addingTimeInterval(-Double(max(1, initialDays)) * 86_400)
+            : .distantPast
+
+        var records: [WorkoutRecord] = []
+        for hkWorkout in workoutBatch.samples where hkWorkout.endDate >= cutoff {
+            if let rec = await convert(hkWorkout, isBackfilled: isInitialSync, maxHeartRate: estimatedMaxHeartRate) {
                 records.append(rec)
             }
         }
-
-        let mindfulDescriptor = HKAnchoredObjectQueryDescriptor(
-            predicates: [HKSamplePredicate.categorySample(type: HKCategoryType(.mindfulSession))],
-            anchor: existingMindfulAnchor
-        )
-        if let mindfulResult = try? await mindfulDescriptor.result(for: healthStore) {
-            saveAnchor(mindfulResult.newAnchor, forKey: mindfulAnchorKey)
-            for sample in mindfulResult.addedSamples {
-                records.append(convertMindfulSample(sample, isBackfilled: false))
+        if let mindfulSamples = mindfulBatch?.samples {
+            for sample in mindfulSamples where sample.endDate >= cutoff {
+                records.append(convertMindfulSample(sample, isBackfilled: isInitialSync))
             }
         }
-
         return records.sorted { $0.endedAt < $1.endedAt }
     }
 
@@ -403,14 +374,41 @@ public final class HealthSyncService {
         return workout.totalDistance?.doubleValue(for: .meter()) ?? 0
     }
 
-    private func loadAnchor(forKey key: String) -> HKQueryAnchor? {
-        guard let data = UserDefaults.standard.data(forKey: key) else { return nil }
-        return try? NSKeyedUnarchiver.unarchivedObject(ofClass: HKQueryAnchor.self, from: data)
+    private nonisolated static func runAnchoredWorkoutQuery(
+        healthStore: HKHealthStore,
+        anchorData: Data?
+    ) async throws -> (samples: [HKWorkout], newAnchorData: Data?) {
+        let anchor = anchorData.flatMap {
+            try? NSKeyedUnarchiver.unarchivedObject(ofClass: HKQueryAnchor.self, from: $0)
+        }
+        let descriptor = HKAnchoredObjectQueryDescriptor(
+            predicates: [HKSamplePredicate.workout()],
+            anchor: anchor
+        )
+        let result = try await descriptor.result(for: healthStore)
+        let encoded = try? NSKeyedArchiver.archivedData(
+            withRootObject: result.newAnchor,
+            requiringSecureCoding: true
+        )
+        return (result.addedSamples, encoded)
     }
 
-    private func saveAnchor(_ anchor: HKQueryAnchor, forKey key: String) {
-        if let data = try? NSKeyedArchiver.archivedData(withRootObject: anchor, requiringSecureCoding: true) {
-            UserDefaults.standard.set(data, forKey: key)
+    private nonisolated static func runAnchoredMindfulQuery(
+        healthStore: HKHealthStore,
+        anchorData: Data?
+    ) async throws -> (samples: [HKCategorySample], newAnchorData: Data?) {
+        let anchor = anchorData.flatMap {
+            try? NSKeyedUnarchiver.unarchivedObject(ofClass: HKQueryAnchor.self, from: $0)
         }
+        let descriptor = HKAnchoredObjectQueryDescriptor(
+            predicates: [HKSamplePredicate.categorySample(type: HKCategoryType(.mindfulSession))],
+            anchor: anchor
+        )
+        let result = try await descriptor.result(for: healthStore)
+        let encoded = try? NSKeyedArchiver.archivedData(
+            withRootObject: result.newAnchor,
+            requiringSecureCoding: true
+        )
+        return (result.addedSamples, encoded)
     }
 }
