@@ -7,6 +7,7 @@ struct WatchStatsDetailView: View {
     let stat: Stat
     @Bindable var store: OverloadStore
     let onStartLiveActivity: (ActivityType, MuscleSplit?) -> Void
+    let onStartBreathing: (TimeInterval) -> Void
     let onOpenStrengthLogger: (MuscleSplit?) -> Void
     let onSummary: (WorkoutRewardSummary) -> Void
 
@@ -78,6 +79,27 @@ struct WatchStatsDetailView: View {
                             .disabled(capped)
                         }
                     } else {
+                        Text("Guided breathing")
+                            .font(.system(.caption2, weight: .semibold))
+                            .foregroundStyle(OverloadTheme.textMuted)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 2)
+
+                        HStack(spacing: 6) {
+                            ForEach(GuidedBreathingPacer.durationOptionsMinutes, id: \.self) { minutes in
+                                Button {
+                                    onStartBreathing(TimeInterval(minutes * 60))
+                                } label: {
+                                    Text("\(minutes) min")
+                                        .font(.system(.caption2, weight: .bold))
+                                        .frame(maxWidth: .infinity)
+                                }
+                                .buttonStyle(.borderedProminent)
+                                .tint(accent)
+                                .foregroundStyle(Color.black)
+                            }
+                        }
+
                         ForEach(ActivityType.activities(for: .focus).filter { $0 != .breathing }) { activity in
                             Button {
                                 onStartLiveActivity(activity, nil)

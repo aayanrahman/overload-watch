@@ -19,6 +19,7 @@ public final class LiveWorkoutManager {
     public private(set) var phase: Phase = .idle
     public private(set) var activity: ActivityType?
     public private(set) var muscleSplit: MuscleSplit?
+    public private(set) var targetDurationSeconds: TimeInterval?
     public private(set) var startedAt: Date?
     public private(set) var elapsedSeconds: TimeInterval = 0
     public private(set) var heartRateBPM: Double = 0
@@ -43,10 +44,15 @@ public final class LiveWorkoutManager {
         self.healthStore = healthStore
     }
 
-    public func start(activity: ActivityType, muscleSplit: MuscleSplit? = nil) async {
+    public func start(
+        activity: ActivityType,
+        muscleSplit: MuscleSplit? = nil,
+        targetDurationSeconds: TimeInterval? = nil
+    ) async {
         guard phase == .idle else { return }
         self.activity = activity
         self.muscleSplit = muscleSplit
+        self.targetDurationSeconds = targetDurationSeconds
         self.phase = .starting
         self.errorMessage = nil
         self.elapsedSeconds = 0

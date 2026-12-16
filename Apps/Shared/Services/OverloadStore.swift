@@ -373,6 +373,14 @@ public final class OverloadStore {
                 }
             }
 
+            var recoveryBonusReason: String?
+            if let snapshot = await healthSync.fetchRecoverySnapshot(asOf: now) {
+                let outcome = engine.applyRecoverySnapshot(snapshot, to: &mutable, at: now)
+                if outcome.awarded {
+                    recoveryBonusReason = outcome.reason
+                }
+            }
+
             mutable.lastHealthSyncAt = now
             playerState = mutable
             persistAndBroadcast(at: now)
@@ -386,6 +394,9 @@ public final class OverloadStore {
                 lastStatusMessage = "Synced \(newlyImportedCount) session\(newlyImportedCount == 1 ? "" : "s") (+\(Int(totalGainedXP)) XP)"
             } else {
                 lastStatusMessage = "Up to date with Apple Health."
+            }
+            if let recoveryBonusReason {
+                lastStatusMessage = "Recovery bonus: \(recoveryBonusReason)."
             }
         } catch {
             lastStatusMessage = "Sync failed: \(error.localizedDescription)"

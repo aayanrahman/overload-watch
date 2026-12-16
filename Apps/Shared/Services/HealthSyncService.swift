@@ -37,6 +37,8 @@ public final class HealthSyncService {
         [
             HKObjectType.workoutType(),
             HKQuantityType(.heartRate),
+            HKQuantityType(.restingHeartRate),
+            HKQuantityType(.heartRateVariabilitySDNN),
             HKQuantityType(.activeEnergyBurned),
             HKQuantityType(.distanceWalkingRunning),
             HKQuantityType(.distanceCycling),
@@ -189,6 +191,42 @@ public final class HealthSyncService {
         }
 
         return records.sorted { $0.endedAt < $1.endedAt }
+    }
+
+    /// Reads the last 30 days of resting HR and HRV (SDNN) and builds a snapshot against the 14-day baselines.
+    /// Returns nil when Health has neither metric, so the daily recovery bonus stays off without data.
+    public func fetchRecoverySnapshot(asOf now: Date = .now) async -> RecoverySnapshot? {
+        guard isAvailable else { return nil }
+        let startDate = now.addingTimeInterval(-30 * 86_400)
+        let restingHR = await fetchBiometricSamples(
+            .restingHeartRate,
+            unit: HKUnit.count().unitDivided(by: .minute()),
+            startDate: startDate,
+            endDate: now
+        )
+        let hrv = await fetchBiometricSamples(
+            .heartRateVariabilitySDNN,
+            unit: .secondUnit(with: .milli),
+            startDate: startDate,
+            endDate: now
+        )
+        guard !restingHR.isEmpty || !hrv.isEmpty else { return nil }
+        return RecoveryEngine.buildSnapshot(restingHRSamples: restingHR, hrvSamples: hrv, asOf: now)
+    }
+
+    private func fetchBiometricSamples(
+        _ identifier: HKQuantityTypeIdentifier,
+        unit: HKUnit,
+        startDate: Date,
+        endDate: Date
+    ) async -> [BiometricSample] {
+        let predicate = HKQuery.predicateForSamples(withStart: startDate, end: endDate, options: [])
+        let descriptor = HKSampleQueryDescriptor(
+            predicates: [HKSamplePredicate.quantitySample(type: HKQuantityType(identifier), predicate: predicate)],
+            sortDescriptors: [SortDescriptor(\HKQuantitySample.startDate, order: .forward)]
+        )
+        guard let samples = try? await descriptor.result(for: healthStore) else { return [] }
+        return samples.map { BiometricSample(value: $0.quantity.doubleValue(for: unit), recordedAt: $0.startDate) }
     }
 
     /// Saves a completed Focus guided breathing or meditation session as an Apple Health Mindful Session.
