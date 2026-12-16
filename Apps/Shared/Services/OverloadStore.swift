@@ -22,6 +22,8 @@ public final class OverloadStore {
     public var levelDropBannerMessage: String?
     /// Surfaced when a window's one-time closing warning fires or an expired window resets its partial progress.
     public var windowAlertMessage: String?
+    /// True when Apple Health write access for workouts or mindful minutes was declined, so nothing can be saved to Health.
+    public private(set) var healthAccessDenied = false
     /// Whether the user has completed or dismissed the initial Apple Health permissions onboarding screen.
     public var hasCompletedOnboarding: Bool {
         didSet {
@@ -270,6 +272,7 @@ public final class OverloadStore {
         guard !isDemoMode else { return }
         do {
             try await healthSync.requestAuthorization()
+            healthAccessDenied = healthSync.isShareAccessDenied
         } catch {
             lastStatusMessage = "HealthKit error: \(error.localizedDescription)"
         }
@@ -469,6 +472,10 @@ public final class OverloadStore {
         publishWidgetSnapshot(at: now)
         guard !isFilmingSandbox else { return }
         connectivity.pushState(playerState, updatedAt: now)
+        WindowNotificationScheduler.scheduleWindowOpenings(
+            WindowOpeningSchedule.upcomingOpenings(in: playerState, after: now),
+            now: now
+        )
     }
 
     private func persistProfileOnly(at now: Date) {

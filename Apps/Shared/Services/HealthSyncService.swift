@@ -52,6 +52,13 @@ public final class HealthSyncService {
         try await healthStore.requestAuthorization(toShare: typesToShare, read: typesToRead)
     }
 
+    /// True when Health write access for workouts or mindful minutes was declined. Read denials are not visible to apps.
+    public var isShareAccessDenied: Bool {
+        guard isAvailable else { return false }
+        return healthStore.authorizationStatus(for: HKObjectType.workoutType()) == .sharingDenied
+            || healthStore.authorizationStatus(for: HKCategoryType(.mindfulSession)) == .sharingDenied
+    }
+
     // MARK: - Observer Queries & Background Delivery
 
     private struct UncheckedSendableCompletion: @unchecked Sendable {
