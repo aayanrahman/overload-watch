@@ -150,21 +150,16 @@ struct StrengthSetLoggerView: View {
                 didLockInWindow = true
                 if let levelUp {
                     didLevelUp = true
-                    WatchHaptics.levelUp()
                     feedbackMessage = "Reached Level \(levelUp.upperBound)! Rest and recover."
                 } else {
-                    WatchHaptics.windowCompleted()
                     feedbackMessage = "Session locked in! Rest and recover."
                 }
             } else {
-                WatchHaptics.ringClosed()
                 feedbackMessage = "\(exercise.displayName) +\(pct)% — switch exercises to continue."
             }
         case .exerciseLockedForWindow:
-            WatchHaptics.tap()
             feedbackMessage = "Switch to another exercise to keep filling your ring."
         case .windowInCooldown:
-            WatchHaptics.tap()
             feedbackMessage = "Strength is resting — recover before next window."
         }
     }

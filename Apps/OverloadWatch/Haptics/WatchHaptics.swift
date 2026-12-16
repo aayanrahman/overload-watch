@@ -1,35 +1,51 @@
 import Foundation
+import OverloadCore
 import WatchKit
 
 /// Tactile watchOS haptic feedback cues for Overload gameplay moments.
 @MainActor
 public enum WatchHaptics {
+    public static func play(_ cue: HapticCue) {
+        let type: WKHapticType = switch cue {
+        case .notification: .notification
+        case .directionUp: .directionUp
+        case .directionDown: .directionDown
+        case .success: .success
+        case .failure: .failure
+        case .retry: .retry
+        case .start: .start
+        case .stop: .stop
+        case .click: .click
+        }
+        WKInterfaceDevice.current().play(type)
+    }
+
     public static func workoutStart() {
-        WKInterfaceDevice.current().play(.start)
+        play(.start)
     }
 
     public static func workoutStop() {
-        WKInterfaceDevice.current().play(.stop)
+        play(.stop)
     }
 
     public static func tap() {
-        WKInterfaceDevice.current().play(.click)
+        play(.click)
     }
 
     public static func ringClosed() {
-        WKInterfaceDevice.current().play(.notification)
+        play(.notification)
     }
 
     public static func windowCompleted() {
-        WKInterfaceDevice.current().play(.success)
+        play(.success)
     }
 
     /// Punchy two-beat haptic burst for level-up and rank-up moments.
     public static func levelUp() {
-        WKInterfaceDevice.current().play(.directionUp)
+        play(.success)
         Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(220))
-            WKInterfaceDevice.current().play(.success)
+            try? await Task.sleep(for: .milliseconds(180))
+            play(.directionUp)
         }
     }
 }
