@@ -68,6 +68,30 @@ public enum HapticCue: String, CaseIterable, Codable, Sendable, Hashable {
     case start
     case stop
     case click
+
+    /// True for `WKHapticType` variants that play an audible Apple Watch system chime alongside the tap.
+    /// Avoid firing these simultaneously with a custom `overload_*.wav` or the two chimes will clash.
+    public var carriesAudibleSystemChime: Bool {
+        switch self {
+        case .click, .directionUp, .directionDown:
+            false
+        case .notification, .success, .failure, .retry, .start, .stop:
+            true
+        }
+    }
+
+    /// Quiet tactile-only equivalent used when a custom WAV is already playing, so only Overload's
+    /// synthesized chime is heard while preserving the physical wrist tap.
+    public var quietTactileEquivalent: HapticCue {
+        switch self {
+        case .click, .directionUp, .directionDown:
+            self
+        case .success, .notification, .start:
+            .directionUp
+        case .failure, .retry, .stop:
+            .directionDown
+        }
+    }
 }
 
 /// Paired audio + haptic instruction produced by `FeedbackMapper`.
@@ -96,6 +120,17 @@ public struct FeedbackCue: Codable, Sendable, Equatable, Hashable {
         self.secondaryHapticDelaySeconds = max(0, secondaryHapticDelaySeconds)
         self.defaultVolume = min(max(defaultVolume, 0), 1)
     }
+
+    /// Resolves the primary/secondary haptics to play for this cue.
+    /// When a custom WAV plays (`customSoundPlaying == true`), any haptic carrying an audible watchOS
+    /// system chime is downgraded to its quiet tactile equivalent (`.click`, `.directionUp`, `.directionDown`).
+    /// When custom sound cannot play (sound disabled, missing asset, or silent fallback), full haptics fire.
+    public func resolvedHaptics(customSoundPlaying: Bool) -> (primary: HapticCue, secondary: HapticCue?) {
+        guard customSoundPlaying else {
+            return (primaryHaptic, secondaryHaptic)
+        }
+        return (primaryHaptic.quietTactileEquivalent, secondaryHaptic?.quietTactileEquivalent)
+    }
 }
 
 /// A feedback cue scheduled at a specific offset in a non-overlapping sequence (e.g. ring close -> level up).
@@ -112,7 +147,7 @@ public struct ScheduledFeedbackCue: Codable, Sendable, Equatable, Hashable {
 /// Pure, deterministic mapping from Overload domain events & engine outcomes to sound + haptic cues.
 public enum FeedbackMapper {
     /// Gap after `.ringClosed` (0.58s shimmer tail) before `.levelUp` begins so chords never smear into mush.
-    public static let ringCloseToLevelUpDelaySeconds: TimeInterval = 0.56
+    public static let ringCloseToLevelUpDelaySeconds: TimeInterval = 0.62
     /// Gap after `.sessionComplete` / `.windowLockedIn` before a follow-up `.levelUp`.
     public static let sessionCompleteToLevelUpDelaySeconds: TimeInterval = 0.44
     /// Default gap between any other consecutive sequenced cues.

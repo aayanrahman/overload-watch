@@ -70,7 +70,7 @@ struct WorkoutSummaryView: View {
 
                     if !recoveryLogged && window?.proteinRecoveryApplied == false {
                         Button {
-                            WatchHaptics.ringClosed()
+                            WatchHaptics.tap()
                             _ = store.applyRecoveryShortcut(for: stat)
                             recoveryLogged = true
                         } label: {
@@ -160,13 +160,6 @@ struct WorkoutSummaryView: View {
         .background(OverloadTheme.background)
         .onAppear {
             animatePulse = true
-            if summary.didStatLevelUp || summary.didPlayerLevelUp {
-                WatchHaptics.levelUp()
-            } else if summary.windowLockedIn {
-                WatchHaptics.windowCompleted()
-            } else if summary.ringProgressDelta > 0 {
-                WatchHaptics.ringClosed()
-            }
         }
     }
 }

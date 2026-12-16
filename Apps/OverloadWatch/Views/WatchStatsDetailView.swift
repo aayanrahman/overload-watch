@@ -117,7 +117,7 @@ struct WatchStatsDetailView: View {
                     }
                 } else if window?.proteinRecoveryApplied == false {
                     Button {
-                        WatchHaptics.ringClosed()
+                        WatchHaptics.tap()
                         _ = store.applyRecoveryShortcut(for: stat)
                     } label: {
                         Label("Log Recovery Protein", systemImage: "bolt.heart.fill")

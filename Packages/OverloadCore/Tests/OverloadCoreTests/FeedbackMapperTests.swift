@@ -20,6 +20,26 @@ struct FeedbackMapperTests {
         #expect(FeedbackEvent.allCases.count == 10)
     }
 
+    @Test("Custom WAV playback uses quiet tactile haptics while silent fallback keeps full haptic choreography")
+    func quietHapticsWhenCustomSoundPlays() {
+        for event in FeedbackEvent.allCases {
+            let cue = FeedbackMapper.cue(for: event)
+
+            let withAudio = cue.resolvedHaptics(customSoundPlaying: true)
+            #expect(!withAudio.primary.carriesAudibleSystemChime)
+            if let secondary = withAudio.secondary {
+                #expect(!secondary.carriesAudibleSystemChime)
+            }
+
+            let silentFallback = cue.resolvedHaptics(customSoundPlaying: false)
+            #expect(silentFallback.primary == cue.primaryHaptic)
+            #expect(silentFallback.secondary == cue.secondaryHaptic)
+        }
+
+        // Sequenced level-up clears ringClosed's 0.58s shimmer tail with no overlap.
+        #expect(FeedbackMapper.ringCloseToLevelUpDelaySeconds >= 0.60)
+    }
+
     @Test("Session complete, full ring close, lock-in, and level-up cues escalate cleanly")
     func escalationAndHaptics() {
         let lockIn = FeedbackMapper.cue(for: .windowLockedIn)
