@@ -52,18 +52,24 @@ public final class HealthSyncService {
 
     // MARK: - Observer Queries & Background Delivery
 
+    private struct UncheckedSendableCompletion: @unchecked Sendable {
+        let call: () -> Void
+    }
+
     /// HealthKit calls the observer off the main actor. Run the update on the main actor, then invoke
-    /// `completionHandler` from the nonisolated task so Swift 6 does not send it into a main-actor closure.
+    /// `completionHandler` once finished so HealthKit background delivery completes cleanly under Swift 6.
     private nonisolated static func makeObserverQuery(
         sampleType: HKSampleType,
         onNewData: @escaping @MainActor () async -> Void
     ) -> HKObserverQuery {
         HKObserverQuery(sampleType: sampleType, predicate: nil) { _, completionHandler, error in
+            let completion = UncheckedSendableCompletion(call: completionHandler)
+            let hasError = (error != nil)
             Task {
-                if error == nil {
+                if !hasError {
                     await onNewData()
                 }
-                completionHandler()
+                completion.call()
             }
         }
     }
