@@ -14,20 +14,20 @@ A native gamified Apple Watch fitness app (with an iPhone companion) built aroun
 | --- | --- | --- | --- | --- |
 | **Strength** | `#FBB4D0` Pink | Heart | Start a Strength session on your Watch and pick a **Push / Pull / Legs / Core** split (48h split rotation + per-window exercise variety lockouts). | Independent timed window, ~24h cooldown, missed-window decay |
 | **Cardio** | `#85ECDA` Mint | Lightning | **Auto-credited** from Apple Health workouts (running, walking, hiking, cycling, swimming, rowing, HIIT, boxing/kickboxing, elliptical, stairs) or live sessions started in Overload. | Independent timed window, ~24h cooldown, missed-window decay |
-| **Focus** | `#B799FF` Lavender | Eye | Permanent mindfulness & recovery XP. | **Permanent** — no window, no cooldown, no decay |
+| **Focus** | `#B799FF` Lavender | Eye | Permanent mindfulness & recovery progress. | **Permanent** — no window, no cooldown, no decay |
 
 ### Windows, Rings, Levels & Decay
 
 - **Three 1/3 slices close a ring:** Each open Strength or Cardio window shows a translucent target band covering the next **1/3 (`120°`)** of the ring, ending at a **crisp white radial tick**. Completing a session fills that `1/3` slice; **3 completed sessions close the full `360°` ring**.
 - **Lock-in & "Rest and recover":** Crossing the white tick locks in your gains, turns the earned arc **crisp white (`#F2F4F8`)**, and switches the sub-card to **"Session complete. Rest and recover."** for a **~24-hour cooldown** (configurable; logging recovery protein halves remaining cooldown down to a 12h floor). Leaving a session before the white tick warns *"Finish the session to lock in your gains."*
 - **Levels:** Every **3 completed windows** (one full 360° ring) advances that stat by **+1 level** (`1/4` → `4/4`, with data-driven support for `5/5` Peak).
-- **Decay:** Letting an active Strength or Cardio window expire clears unbanked progress, resets your window streak, and applies decay that can drop a stat level (*"You dropped a level."*). Turn on **Rest / Injury Freeze** during travel or recovery to pause expiry and decay.
+- **Decay:** Letting an active Strength or Cardio window expire resets unbanked progress and applies decay that can drop a stat level (*"You dropped a level."*). Turn on **Rest / Injury Freeze** during travel or recovery to pause expiry and decay.
 
 ### How Focus Goes Up
 
-- **Mindful minutes from Apple Health (live):** Mindful sessions logged in Apple's Mindfulness app or other HealthKit apps automatically grant permanent Focus XP.
+- **Mindful minutes from Apple Health (live):** Mindful sessions logged in Apple's Mindfulness app or other HealthKit apps automatically advance your Focus ring.
 - **In-app guided breathing, 1–3 min (coming soon):** Standalone Watch breathing timer that logs Mindful Minutes directly to HealthKit.
-- **Recovery bonus (coming soon):** Bonus Focus XP when your resting heart rate trends down or HRV (SDNN) trends up.
+- **Recovery bonus (coming soon):** Bonus Focus progress when your resting heart rate trends down or HRV (SDNN) trends up.
 
 ---
 
@@ -184,13 +184,13 @@ python3 scripts/generate-icon.py                  # Regenerate docs/icon.png and
 ### Done (on `main` once current stack merges)
 - Standalone watchOS 11+ app & iOS 18+ companion with concentric rings app icons
 - Pure-Swift 6 `OverloadCore` engine (51 unit tests across 8 suites, Linux & macOS CI)
-- Strength (Push/Pull/Legs/Core splits, 48h rotation, variety lockout), Cardio (HealthKit auto-credit + `UUID` deduplication + HR Zone 2+ scaling), and Focus (permanent Mindful Minutes XP)
+- Strength (Push/Pull/Legs/Core splits, 48h rotation, variety lockout), Cardio (HealthKit auto-credit + `UUID` deduplication + HR Zone 2+ scaling), and Focus (permanent Mindful Minutes progress)
 - 10 original glassy ting WAV cues + `WKHapticType` choreography, including `sessionComplete`, `ringClosed`, and non-overlapping `ringClosed → levelUp` sequencing
 - Hidden Watch Filming Demo Mode (`Play Scene`, isolated in-memory sandbox)
 
 ### Next
+- **Window-closing warning & expiry reset** (on-Watch banner + local notification + partial-progress ring drain on missed window)
 - **All `HKWorkoutActivityType` mappings** (every Apple Watch workout type mapped cleanly to Strength, Cardio, or Focus with sane caps & dedupe)
-- **Daily activity trickle** (steps, exercise minutes, active energy, stand hours giving small capped Cardio progress)
-- **Sleep & recovery score** (sleep stages, resting HR, HRV, respiratory rate, wrist temperature, VO2 max badge)
-- **Focus expansion** (in-app 1–3 min guided breathing + `HKStateOfMind` logging)
-- **Polish** (Smart Stack widget, local window-open/closing notifications with wrist haptics, streaks, iPhone weekly summary charts, and guided Health permission onboarding)
+- **Sleep & recovery feeding Focus** (sleep stages, resting HR, HRV, respiratory rate, wrist temperature)
+- **Focus expansion** (in-app 1–3 min guided breathing + mindful minutes)
+- **Functional essentials** (3-ring Smart Stack widget & complication, window-open notifications with wrist haptics, clean Health permission onboarding, and denied-permission handling)
