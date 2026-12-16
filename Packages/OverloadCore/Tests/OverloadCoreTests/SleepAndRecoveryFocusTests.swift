@@ -27,10 +27,10 @@ struct SleepAndRecoveryFocusTests {
         #expect(outcome.reason?.contains("7.5h sleep") == true)
 
         // Focus never decays even after many days with no activity.
-        let focusAfterBonus = state.progress(for: .focus).progress
+        let focusAfterBonus = state.progress(for: .focus).lockedLevelProgress
         let later = baseDate.addingTimeInterval(30 * 86_400)
-        _ = engine.refreshWindowsAndDecay(state: &state, at: later)
-        #expect(abs(state.progress(for: .focus).progress - focusAfterBonus) < 1e-6)
+        _ = engine.refresh(state: &state, at: later)
+        #expect(abs(state.progress(for: .focus).lockedLevelProgress - focusAfterBonus) < 1e-6)
     }
 
     @Test("Short sleep without enough restorative stages does not qualify")
