@@ -52,8 +52,8 @@ public struct HealthOnboardingView: View {
                     permissionRow(
                         icon: "eye.fill",
                         tint: OverloadTheme.focus,
-                        title: "Focus & Recovery",
-                        detail: "Reads mindful minutes, resting HR, HRV, respiratory rate & sleep for recovery bonuses."
+                        title: "Focus",
+                        detail: "Counts mindful minutes you log in Apple Health toward Focus."
                     )
                 }
 

@@ -294,12 +294,6 @@ private struct CompanionStatDetailSheet: View {
                             closingWarningSeconds: store.engine.config.windowSchedule.closingWarningSeconds,
                             compact: false
                         )
-                    } else if stat == .focus {
-                        RecoveryReadoutView(
-                            snapshot: state.latestRecovery,
-                            dailyBonusEarnedToday: state.lastRecoveryBonusDayKey == RecoveryEngine.utcDayKey(for: .now),
-                            compact: false
-                        )
                     }
 
                     // Rulebook guidance (paraphrased original copy)
@@ -448,7 +442,7 @@ private struct CompanionStatDetailSheet: View {
         case .cardio:
             "Any run, walk, cycle, swim, row, HIIT, boxing/kickboxing, elliptical, or stair workout recorded in Apple's Workout app, third-party apps, or Overload auto-credits this ring — scaled by duration, active calories, and HR Zone 2+ time. Heavy bag work caps halfway through a window."
         case .focus:
-            "Build Focus permanently through guided breathing, meditation, yoga, and recovery biometrics. Earn a daily recovery bonus when resting HR is at/below your 14-day baseline or HRV (SDNN) is above baseline, plus a stress-drop bonus when HR falls during a session. No window, no decay."
+            "Build Focus permanently through meditation, yoga, and skill sessions. Focus never decays and has no window."
         }
     }
 }

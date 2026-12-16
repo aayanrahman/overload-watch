@@ -2,12 +2,11 @@ import OverloadCore
 import SwiftUI
 
 /// Per-stat watchOS detail view with live ring, Strength split rotation + live session launcher,
-/// Cardio auto-detection + direct launch, Focus Recovery readout + Guided Breathing, and manual Sync Now.
+/// Cardio auto-detection + direct launch, and manual Sync Now.
 struct WatchStatsDetailView: View {
     let stat: Stat
     @Bindable var store: OverloadStore
     let onStartLiveActivity: (ActivityType, MuscleSplit?) -> Void
-    let onStartGuidedBreathing: () -> Void
     let onOpenStrengthLogger: (MuscleSplit?) -> Void
     let onSummary: (WorkoutRewardSummary) -> Void
 
@@ -49,13 +48,6 @@ struct WatchStatsDetailView: View {
                         closingWarningSeconds: store.engine.config.windowSchedule.closingWarningSeconds,
                         compact: true
                     )
-                } else {
-                    RecoveryReadoutView(
-                        snapshot: state.latestRecovery,
-                        dailyBonusEarnedToday: state.lastRecoveryBonusDayKey == RecoveryEngine.utcDayKey(for: .now),
-                        compact: true
-                    )
-                }
 
                 // Primary action buttons
                 if !isResting {
@@ -85,18 +77,6 @@ struct WatchStatsDetailView: View {
                             .disabled(capped)
                         }
                     } else {
-                        Button {
-                            WatchHaptics.tap()
-                            onStartGuidedBreathing()
-                        } label: {
-                            Label("Guided Breathing", systemImage: "wind")
-                                .font(.system(.caption, weight: .bold))
-                                .frame(maxWidth: .infinity)
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .tint(accent)
-                        .foregroundStyle(Color.black)
-
                         ForEach(ActivityType.activities(for: .focus).filter { $0 != .breathing }) { activity in
                             Button {
                                 onStartLiveActivity(activity, nil)
@@ -156,9 +136,9 @@ struct WatchStatsDetailView: View {
                     let sampleActivity: ActivityType = switch stat {
                     case .strength: .strengthTraining
                     case .cardio: .running
-                    case .focus: .breathing
+                    case .focus: .meditation
                     }
-                    let summary = store.logSimulatedWorkout(activity: sampleActivity, durationMinutes: stat == .focus ? 5 : 26)
+                    let summary = store.logSimulatedWorkout(activity: sampleActivity, durationMinutes: stat == .focus ? 10 : 26)
                     onSummary(summary)
                 } label: {
                     Text("Simulate Session")

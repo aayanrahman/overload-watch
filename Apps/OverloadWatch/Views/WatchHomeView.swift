@@ -12,7 +12,6 @@ struct WatchHomeView: View {
     @State private var showingActivityPicker = false
     @State private var showingStrengthLogger = false
     @State private var showingLiveWorkout = false
-    @State private var showingGuidedBreathing = false
     @State private var latestSummary: WorkoutRewardSummary?
 
     var body: some View {
@@ -38,9 +37,6 @@ struct WatchHomeView: View {
                                     store: store,
                                     onStartLiveActivity: { activity, split in
                                         launchLiveWorkout(activity, muscleSplit: split)
-                                    },
-                                    onStartGuidedBreathing: {
-                                        showingGuidedBreathing = true
                                     },
                                     onOpenStrengthLogger: { split in
                                         loggerInitialSplit = split
@@ -149,25 +145,12 @@ struct WatchHomeView: View {
                     state: store.playerState
                 ) { activity in
                     showingActivityPicker = false
-                    if activity == .breathing {
-                        showingGuidedBreathing = true
-                    } else if activity.primaryStat == .strength {
+                    if activity.primaryStat == .strength {
                         let split = store.suggestedStrengthSplit().recommended
                         launchLiveWorkout(activity, muscleSplit: split)
                     } else {
                         launchLiveWorkout(activity, muscleSplit: nil)
                     }
-                }
-            }
-            .fullScreenCover(isPresented: $showingGuidedBreathing) {
-                GuidedBreathingView(
-                    store: store,
-                    workoutManager: workoutManager
-                ) { summary in
-                    showingGuidedBreathing = false
-                    latestSummary = summary
-                } onCancel: {
-                    showingGuidedBreathing = false
                 }
             }
             .fullScreenCover(isPresented: $showingLiveWorkout) {

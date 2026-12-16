@@ -17,7 +17,6 @@ public final class OverloadStore {
     public private(set) var recentWorkouts: [PersistedWorkout] = []
     public private(set) var isSyncingHealthKit: Bool = false
     public private(set) var lastBackfillSummary: BackfillSummary?
-    public private(set) var lastRecoveryBonusOutcome: DailyRecoveryBonusOutcome?
     public private(set) var lastStatusMessage: String?
     /// Surfaced when missed-window decay drops a stat level ("Strength dropped a level").
     public var levelDropBannerMessage: String?
@@ -242,7 +241,7 @@ public final class OverloadStore {
         return summary
     }
 
-    // MARK: - Unified Apple Health Sync (Anchored + Recovery Biometrics)
+    // MARK: - Unified Apple Health Sync (Anchored Workouts)
 
     public func requestHealthKitAuthorization() async {
         guard !isDemoMode else { return }
@@ -254,7 +253,7 @@ public final class OverloadStore {
     }
 
     /// Runs an incremental anchored sync (or a full trailing `fullBackfillDays` backfill),
-    /// auto-crediting new workouts/mindful sessions and updating 14-day Focus recovery baselines.
+    /// auto-crediting new Strength and Cardio workouts from Apple Health.
     public func syncNow(fullBackfillDays: Int? = nil) async {
         guard !isDemoMode, !isSyncingHealthKit else { return }
         isSyncingHealthKit = true
@@ -346,17 +345,6 @@ public final class OverloadStore {
                 }
             }
 
-            // Fetch 14-day Focus recovery biometrics (Resting HR, HRV SDNN, Respiratory Rate, Sleep)
-            var recoveryAwarded = false
-            if let snapshot = await healthSync.fetchRecoverySnapshot(windowDays: engine.config.recovery.baselineWindowDays) {
-                let outcome = engine.applyRecoverySnapshot(snapshot, to: &mutable, at: now)
-                lastRecoveryBonusOutcome = outcome
-                if outcome.awarded {
-                    recoveryAwarded = true
-                    totalGainedXP += outcome.xpGained
-                }
-            }
-
             mutable.lastHealthSyncAt = now
             playerState = mutable
             persistAndBroadcast(at: now)
@@ -364,16 +352,10 @@ public final class OverloadStore {
 
             if let ev = latestLiveFeedback {
                 soundEngine.play(ev)
-            } else if recoveryAwarded {
-                soundEngine.play(.focusGain)
             }
 
-            if newlyImportedCount > 0 && recoveryAwarded {
-                lastStatusMessage = "Synced \(newlyImportedCount) session\(newlyImportedCount == 1 ? "" : "s") + Focus recovery bonus (+\(Int(totalGainedXP)) XP)"
-            } else if newlyImportedCount > 0 {
+            if newlyImportedCount > 0 {
                 lastStatusMessage = "Synced \(newlyImportedCount) session\(newlyImportedCount == 1 ? "" : "s") (+\(Int(totalGainedXP)) XP)"
-            } else if recoveryAwarded {
-                lastStatusMessage = "Daily Focus recovery bonus earned (+\(Int(totalGainedXP)) XP)"
             } else {
                 lastStatusMessage = "Up to date with Apple Health."
             }

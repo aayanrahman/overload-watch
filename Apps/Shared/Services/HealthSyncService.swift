@@ -4,7 +4,7 @@ import OverloadCore
 
 /// Unified Apple Health sync service for Overload (watchOS & iOS).
 /// Handles minimal HealthKit permissions, HKObserverQuery + HKAnchoredObjectQuery + background delivery,
-/// Cardio HR zone extraction, 14-day Focus recovery biometrics, and writing workouts/mindful sessions.
+/// Cardio HR zone extraction, and writing mindful sessions.
 @MainActor
 public final class HealthSyncService {
     public let healthStore = HKHealthStore()
@@ -42,10 +42,6 @@ public final class HealthSyncService {
             HKQuantityType(.distanceCycling),
             HKQuantityType(.distanceSwimming),
             HKCategoryType(.mindfulSession),
-            HKQuantityType(.restingHeartRate),
-            HKQuantityType(.heartRateVariabilitySDNN),
-            HKQuantityType(.respiratoryRate),
-            HKCategoryType(.sleepAnalysis),
         ]
     }
 
@@ -220,38 +216,6 @@ public final class HealthSyncService {
         return records.sorted { $0.endedAt < $1.endedAt }
     }
 
-    // MARK: - Recovery Biometrics (Focus)
-
-    /// Reads trailing 14-day resting heart rate, HRV (SDNN), respiratory rate, and last-night sleep analysis.
-    public func fetchRecoverySnapshot(windowDays: Int = 14) async -> RecoverySnapshot? {
-        guard isAvailable else { return nil }
-
-        let now = Date.now
-        let startDate = now.addingTimeInterval(-Double(max(1, windowDays)) * 86_400)
-        let predicate = HKQuery.predicateForSamples(withStart: startDate, end: now, options: .strictStartDate)
-
-        let bpmUnit = HKUnit.count().unitDivided(by: .minute())
-        let msUnit = HKUnit.secondUnit(with: .milli)
-
-        let rhrSamples = await fetchQuantitySamples(type: .restingHeartRate, unit: bpmUnit, predicate: predicate)
-        let hrvSamples = await fetchQuantitySamples(type: .heartRateVariabilitySDNN, unit: msUnit, predicate: predicate)
-        let respSamples = await fetchQuantitySamples(type: .respiratoryRate, unit: bpmUnit, predicate: predicate)
-        let sleepHours = await fetchLastNightSleepHours(asOf: now)
-
-        if rhrSamples.isEmpty && hrvSamples.isEmpty && respSamples.isEmpty && sleepHours == nil {
-            return nil
-        }
-
-        return RecoveryEngine.buildSnapshot(
-            restingHRSamples: rhrSamples,
-            hrvSamples: hrvSamples,
-            respiratoryRateSamples: respSamples,
-            sleepHours: sleepHours,
-            windowDays: windowDays,
-            asOf: now
-        )
-    }
-
     /// Saves a completed Focus guided breathing or meditation session as an Apple Health Mindful Session.
     @discardableResult
     public func saveMindfulSession(startedAt: Date, endedAt: Date) async -> UUID? {
@@ -420,61 +384,6 @@ public final class HealthSyncService {
             workoutEnd: workout.endDate,
             maxHeartRate: maxHeartRate
         )
-    }
-
-    private func fetchQuantitySamples(
-        type identifier: HKQuantityTypeIdentifier,
-        unit: HKUnit,
-        predicate: NSPredicate
-    ) async -> [BiometricSample] {
-        let descriptor = HKSampleQueryDescriptor(
-            predicates: [HKSamplePredicate.quantitySample(type: HKQuantityType(identifier), predicate: predicate)],
-            sortDescriptors: [SortDescriptor(\HKQuantitySample.endDate, order: .forward)]
-        )
-        guard let samples = try? await descriptor.result(for: healthStore) else {
-            return []
-        }
-        return samples.map {
-            BiometricSample(value: $0.quantity.doubleValue(for: unit), recordedAt: $0.endDate)
-        }
-    }
-
-    private func fetchLastNightSleepHours(asOf now: Date) async -> Double? {
-        let start = now.addingTimeInterval(-24 * 3600)
-        let predicate = HKQuery.predicateForSamples(withStart: start, end: now, options: .strictStartDate)
-        let descriptor = HKSampleQueryDescriptor(
-            predicates: [HKSamplePredicate.categorySample(type: HKCategoryType(.sleepAnalysis), predicate: predicate)],
-            sortDescriptors: [SortDescriptor(\HKCategorySample.startDate, order: .forward)]
-        )
-        guard let samples = try? await descriptor.result(for: healthStore), !samples.isEmpty else {
-            return nil
-        }
-
-        let asleepRawValues: Set<Int> = [
-            HKCategoryValueSleepAnalysis.asleepUnspecified.rawValue,
-            HKCategoryValueSleepAnalysis.asleepCore.rawValue,
-            HKCategoryValueSleepAnalysis.asleepDeep.rawValue,
-            HKCategoryValueSleepAnalysis.asleepREM.rawValue,
-        ]
-
-        // Merge overlapping asleep intervals so multiple sources don't double-count sleep duration.
-        let intervals = samples
-            .filter { asleepRawValues.contains($0.value) && $0.endDate > $0.startDate }
-            .map { ($0.startDate, $0.endDate) }
-            .sorted { $0.0 < $1.0 }
-
-        guard !intervals.isEmpty else { return nil }
-        var merged: [(Date, Date)] = [intervals[0]]
-        for next in intervals.dropFirst() {
-            let last = merged[merged.count - 1]
-            if next.0 <= last.1 {
-                merged[merged.count - 1] = (last.0, max(last.1, next.1))
-            } else {
-                merged.append(next)
-            }
-        }
-        let totalSeconds = merged.reduce(0.0) { $0 + $1.1.timeIntervalSince($1.0) }
-        return totalSeconds > 0 ? totalSeconds / 3600.0 : nil
     }
 
     private static func extractDistanceMeters(from workout: HKWorkout, activity: ActivityType) -> Double {

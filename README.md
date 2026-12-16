@@ -82,7 +82,7 @@ Captured from the watchOS 11 and iOS 18 Simulators using deterministic demo scen
 | --- | --- | --- | --- | --- |
 | **Strength** (`Strength Workout`) | `#FBB4D0` Pink | Heart | Live Watch `HKWorkoutSession` lifting with Push / Pull / Legs / Core split rotation (48h rest) & variety padlocks | Independent window, cooldown & decay |
 | **Cardio** (`Cardio Workout`) | `#85ECDA` Mint | Lightning | Auto-detected Apple Health workouts (run, walk, cycle, swim, row, HIIT, boxing/kickboxing, elliptical, stairs) scaled by duration, active energy & HR Zone 2+ | Independent window, cooldown & decay |
-| **Focus** (`Focus`) | `#B799FF` Lavender | Eye | Recovery & stress relief: guided breathing animation, mindful minutes, daily recovery bonus (RHR/HRV vs 14d baseline), and session HR stress-drop bonus | **Permanent** — no window, no cooldown, no decay |
+| **Focus** (`Focus`) | `#B799FF` Lavender | Eye | Permanent meditation, yoga, and skill XP (mindful minutes count toward Focus). No window, no decay. |
 
 ---
 
@@ -96,7 +96,7 @@ Captured from the watchOS 11 and iOS 18 Simulators using deterministic demo scen
 | --- | --- | --- | --- |
 | **Strength** | Workouts (`traditionalStrengthTraining`, `functionalStrengthTraining`, `coreTraining`), Heart Rate, Active Energy | Strength workouts (`HKWorkoutSession` + `HKLiveWorkoutBuilder`) with `overload_muscle_split` metadata (`push`, `pull`, `legs`, `core`) | Rotates Push / Pull / Legs / Core while avoiding splits trained in the last 48h. Logging ~3 distinct exercises (with per-window variety lockout) fills the 33.3% slice past the white tick. |
 | **Cardio** | Workouts (`running`, `walking`, `hiking`, `cycling`, `swimming`, `rowing`, `paddleSports`, `highIntensityIntervalTraining`, `boxing`, `kickboxing`, `elliptical`, `stairClimbing`, `stairs`, `stepTraining`), Heart Rate samples, Active Energy, Distance | Live Cardio workouts started inside Overload | Observed via `HKObserverQuery` + `HKAnchoredObjectQuery` (with background delivery where allowed) and deduplicated by HealthKit `UUID`. Scales by duration, active calories, and time in **HR Zone 2+** (60%+ max HR). Boxing/kickboxing caps at 50% of a Cardio window. |
-| **Focus** | Mindful Minutes (`mindfulSession`), Resting Heart Rate (`restingHeartRate`), HRV SDNN (`heartRateVariabilitySDNN`), Respiratory Rate (`respiratoryRate`), Sleep Analysis (`sleepAnalysis`) | Mindful Sessions (`HKCategoryTypeIdentifierMindfulSession`) when completing Guided Breathing or Meditation on Watch | Permanent XP with no window or decay: earns XP from guided breathing/meditation, a once-per-day **Daily Recovery Bonus** when resting HR is ≤ your 14-day baseline or HRV is > your 14-day baseline, and a **Stress-Drop Bonus** when HR falls ≥ 3 BPM during a session. |
+| **Focus** | Mindful Minutes (`mindfulSession`) | Mindful Sessions when completing Meditation on Watch | Permanent XP with no window or decay. Recovery readouts and guided breathing ship in a follow-up increment. |
 
 ---
 
@@ -104,10 +104,9 @@ Captured from the watchOS 11 and iOS 18 Simulators using deterministic demo scen
 
 Use this checklist after sideloading `OverloadWatch` (and optionally `OverloadCompanion`) onto your Watch and iPhone:
 
-- [ ] **1. Grant Apple Health permissions:** Launch Overload on your Apple Watch. On the **Connect Apple Health** onboarding screen, tap **Allow Apple Health** and enable all requested read/write categories (Workouts, Heart Rate, Active Energy, Distance, Mindful Minutes, Resting Heart Rate, HRV, Respiratory Rate, Sleep). Confirm the **Last synced** timestamp updates.
-- [ ] **2. Do a 3-minute Guided Breathing session:** Tap the **Focus** card. Check the **Recovery** readout (Resting HR and HRV vs your 14-day baseline). Tap **Guided Breathing**, select **3m**, and follow the expanding/contracting lavender ring (4s inhale · 2s hold · 6s exhale). Finish the session, verify Focus XP (+ any HR stress-drop bonus) is awarded, and confirm a new **Mindful Minutes** entry appears in the Apple Health app.
-- [ ] **3. Log a Push Strength session:** Tap the **Strength** card. Confirm today's suggested split (select **Push** if not already suggested) and tap **Start Push Session**. While live HR and calories stream, swipe right to the **Push Sets** page and log sets across 3 distinct Push exercises (e.g. Bench Press, Shoulder Press, Dips) — verify each exercise locks after use and the ring crosses the white tick. Swipe left to **End & Lock In**, confirm the Strength ring turns crisp white (*"Session complete. Rest and recover."*), and verify the workout appears in Apple Health Fitness. Re-opening Strength should avoid suggesting Push for the next 48 hours.
-- [ ] **4. Record a short run in Apple's Workout app and watch Cardio credit it:** Open Apple's built-in **Workout** app on your Watch and record a short Outdoor/Indoor Run (even 3–5 minutes with HR in Zone 2+). End the run, return to **Overload**, and watch the **Cardio** ring auto-credit it (or tap **Sync Now** to trigger an immediate anchored sync). Tap **Sync Now** a second time to verify HealthKit `UUID` deduplication does not double-credit the run.
+- [ ] **1. Grant Apple Health permissions on the Watch:** Launch Overload on your Apple Watch (no iPhone needed). On the **Connect Apple Health** onboarding screen, tap **Allow Apple Health** and enable the requested categories (Workouts, Heart Rate, Active Energy, Distance, Mindful Minutes). Confirm the **Last synced** timestamp updates.
+- [ ] **2. Log a Push Strength session:** Tap the **Strength** card. Confirm today's suggested split (select **Push** if not already suggested) and tap **Start Push Session**. While live HR and calories stream, swipe right to the **Push Sets** page and log sets across 3 distinct Push exercises (e.g. Bench Press, Shoulder Press, Dips) — verify each exercise locks after use and the ring crosses the white tick. Swipe left to **End & Lock In**, confirm the Strength ring turns crisp white (*"Session complete. Rest and recover."*), and verify the workout appears in Apple Health Fitness. Re-opening Strength should avoid suggesting Push for the next 48 hours.
+- [ ] **3. Record a short run in Apple's Workout app and watch Cardio credit it:** Open Apple's built-in **Workout** app on your Watch and record a short Outdoor/Indoor Run (even 3–5 minutes with HR in Zone 2+). End the run, return to **Overload**, and watch the **Cardio** ring auto-credit it (or tap **Sync Now** to trigger an immediate anchored sync). Tap **Sync Now** a second time to verify HealthKit `UUID` deduplication does not double-credit the run.
 
 ### Circle-Filling, Workout Window & Cooldown Loop
 - **33.3% (120°) Slice per Window:** Each open Strength or Cardio window renders a dark `#222428` ring track, your earned arc in the stat color, a translucent (~35%) target band covering the next `33.3%` slice of the level, and a **crisp white radial tick mark (`#FFFFFF`)** at the end of that slice. Three completed windows advance a stat by a full level (`Level 1/4` → `4/4`, with data-driven support for `5/5` Peak).
@@ -137,9 +136,9 @@ overload-watch/
 │       └── Tests/OverloadCoreTests/  # Swift Testing unit suite (43 tests across 7 suites)
 ├── Apps/
 │   ├── Shared/
-│   │   ├── CoreUI/                   # OverloadTheme, OverloadRingView, WorkoutWindowSubCardView, RecoveryReadoutView, HealthOnboardingView, WidgetSnapshot, formatters
+│   │   ├── CoreUI/                   # OverloadTheme, OverloadRingView, WorkoutWindowSubCardView, HealthOnboardingView, WidgetSnapshot, formatters
 │   │   └── Services/                 # SwiftData models, OverloadStore, HealthSyncService, SoundEngine, WatchConnectivityBridge, DemoScene
-│   ├── OverloadWatch/                # Primary watchOS 11+ standalone SwiftUI app + HKWorkoutSession live HUD + GuidedBreathingView + split set logger + haptics
+│   ├── OverloadWatch/                # Primary watchOS 11+ standalone SwiftUI app + HKWorkoutSession live HUD + split set logger + haptics
 │   ├── OverloadWatchWidgets/         # WidgetKit watchOS complications (Circular, Rectangular, Corner, Inline)
 │   └── OverloadCompanion/            # iOS 18+ companion app (Dashboard, Set Logger, Swift Charts History, Achievements)
 ├── Config/

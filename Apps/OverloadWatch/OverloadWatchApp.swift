@@ -36,7 +36,6 @@ struct OverloadWatchApp: App {
                             stat: detailStat,
                             store: store,
                             onStartLiveActivity: { _, _ in },
-                            onStartGuidedBreathing: {},
                             onOpenStrengthLogger: { _ in },
                             onSummary: { _ in }
                         )

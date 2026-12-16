@@ -202,16 +202,6 @@ public enum DemoScene: String, Sendable, CaseIterable {
         let totalXP = 2920.0
         let playerEval = LevelCurve.evaluate(xp: totalXP, curve: config.playerLevelCurve)
 
-        let seededRecovery = RecoverySnapshot(
-            restingHeartRateBPM: 56,
-            restingHeartRateBaselineBPM: 59,
-            hrvSDNNMilliseconds: 64,
-            hrvBaselineMilliseconds: 55,
-            respiratoryRateBrPM: 13.8,
-            sleepHoursLastNight: 7.6,
-            sampledAt: now.addingTimeInterval(-300)
-        )
-
         return PlayerState(
             stats: [
                 .strength: strengthProgress,
@@ -228,8 +218,6 @@ public enum DemoScene: String, Sendable, CaseIterable {
                 .core: now.addingTimeInterval(-96 * 3600),
             ],
             lastCompletedSplit: .pull,
-            latestRecovery: seededRecovery,
-            lastRecoveryBonusDayKey: RecoveryEngine.utcDayKey(for: now),
             lastHealthSyncAt: now.addingTimeInterval(-240),
             totalXP: totalXP,
             playerLevel: playerEval.level,

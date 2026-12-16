@@ -9,9 +9,9 @@ struct ActivityPickerView: View {
 
     private var activities: [ActivityType] {
         if let statFilter {
-            return ActivityType.activities(for: statFilter)
+            return ActivityType.activities(for: statFilter).filter { $0 != .breathing }
         }
-        return ActivityType.allCases
+        return ActivityType.allCases.filter { $0 != .breathing }
     }
 
     var body: some View {
