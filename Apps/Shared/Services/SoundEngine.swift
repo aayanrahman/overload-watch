@@ -37,7 +37,27 @@ public final class SoundEngine {
     /// Plays the mapped audio cue (when sound is enabled) and watchOS haptic choreography for `event`.
     public func play(_ event: FeedbackEvent) {
         guard !suppressed else { return }
-        let cue = FeedbackMapper.cue(for: event)
+        playCue(FeedbackMapper.cue(for: event))
+    }
+
+    /// Plays a non-overlapping, time-staggered sequence of audio + haptic cues (e.g. ring close -> level up).
+    public func play(_ sequence: [ScheduledFeedbackCue]) {
+        guard !suppressed, !sequence.isEmpty else { return }
+        for step in sequence {
+            if step.delaySeconds <= 0 {
+                playCue(step.cue)
+            } else {
+                let delayMs = Int((step.delaySeconds * 1000).rounded())
+                let cue = step.cue
+                Task { @MainActor [weak self] in
+                    try? await Task.sleep(for: .milliseconds(delayMs))
+                    self?.playCue(cue)
+                }
+            }
+        }
+    }
+
+    private func playCue(_ cue: FeedbackCue) {
         playHaptics(for: cue)
         if isSoundEnabled {
             playSound(cue.sound, volume: cue.defaultVolume)

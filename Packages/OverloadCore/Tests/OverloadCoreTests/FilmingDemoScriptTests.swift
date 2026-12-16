@@ -7,7 +7,10 @@ private struct DemoRunResult {
     var cardioLockCount = 0
     var openWindowEvents = 0
     var lockEvents = 0
+    var sessionCompleteEvents = 0
+    var ringClosedEvents = 0
     var levelUpEvents = 0
+    var ringCloseSequences: [[ScheduledFeedbackCue]] = []
     var strengthLevelBefore = 0
     var strengthLevelAfter = 0
     var focusXPGained = 0.0
@@ -41,9 +44,17 @@ private func runScene(startingAt start: Date = Date(timeIntervalSince1970: 1_800
             let outcome = engine.logStrengthSet(record, to: &state, at: now)
             if case .logged(_, _, _, let locked, _, _) = outcome, locked {
                 result.strengthLockOffsets.append(step.offset)
-                let event = FeedbackMapper.event(for: outcome)
-                result.lockEvents += (event == .windowLockedIn || event == .levelUp) ? 1 : 0
-                result.levelUpEvents += event == .levelUp ? 1 : 0
+                let events = FeedbackMapper.events(for: outcome)
+                if events.contains(.windowLockedIn) || events.contains(.ringClosed) {
+                    result.lockEvents += 1
+                }
+                if events.contains(.ringClosed) {
+                    result.ringClosedEvents += 1
+                    result.ringCloseSequences.append(FeedbackMapper.sequence(for: outcome))
+                }
+                if events.contains(.levelUp) {
+                    result.levelUpEvents += 1
+                }
             }
 
         case .workout(let activity, let minutes, let calories, let heartRate):
@@ -56,6 +67,10 @@ private func runScene(startingAt start: Date = Date(timeIntervalSince1970: 1_800
             )
             if record.healthKitUUID != nil { result.healthKitIdentifiersUsed += 1 }
             let summary = engine.applyWorkout(record, to: &state, at: now)
+            let events = FeedbackMapper.events(for: summary)
+            if events.contains(.sessionComplete) {
+                result.sessionCompleteEvents += 1
+            }
             switch activity.primaryStat {
             case .cardio:
                 cardioSegmentsSeen += 1
@@ -114,12 +129,20 @@ struct FilmingDemoScriptTests {
         #expect(workouts.contains { $0.primaryStat == .focus })
     }
 
-    @Test("Scene locks three Strength windows, levels Strength up once, and locks Cardio")
+    @Test("Scene locks three Strength windows, sequences ringClosed->levelUp, and fires sessionComplete on Cardio")
     func sceneOutcome() {
         let run = runScene()
         #expect(run.strengthLockOffsets.count == 3)
         #expect(run.lockEvents == 3)
+        #expect(run.sessionCompleteEvents == 1)
+        #expect(run.ringClosedEvents == 1)
         #expect(run.levelUpEvents == 1)
+        #expect(run.ringCloseSequences.count == 1)
+        if let seq = run.ringCloseSequences.first {
+            #expect(seq.map(\.cue.event) == [.ringClosed, .levelUp])
+            #expect(seq[0].delaySeconds == 0)
+            #expect(seq[1].delaySeconds >= 0.5)
+        }
         #expect(run.strengthLevelAfter == run.strengthLevelBefore + 1)
         #expect(run.cardioLockedAfterFirstSegment == false)
         #expect(run.cardioProgressAfterFirstSegment > 0)

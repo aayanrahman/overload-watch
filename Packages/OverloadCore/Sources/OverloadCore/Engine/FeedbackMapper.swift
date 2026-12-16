@@ -8,8 +8,12 @@ public enum FeedbackEvent: String, CaseIterable, Codable, Sendable, Hashable {
     case windowClosingWarning
     /// Ring progress advanced (strength set logged, cardio progress tick, or partial workout).
     case progressTick
-    /// User crossed the crisp white target tick and locked in the 33.3% window slice (hero cue).
+    /// User crossed the crisp white target tick mid-session and locked in the 33.3% window slice.
     case windowLockedIn
+    /// A workout session ended and completed one 1/3 workout cycle of the ring.
+    case sessionComplete
+    /// The third workout cycle (or Focus 100%) closed the full 360-degree ring (biggest payoff).
+    case ringClosed
     /// A stat or overall player level increased.
     case levelUp
     /// A missed workout window triggered decay that dropped a stat level.
@@ -26,6 +30,8 @@ public enum SoundEffectID: String, CaseIterable, Codable, Sendable, Hashable {
     case windowClosing = "overload_window_closing"
     case progressTick = "overload_progress_tick"
     case windowLockIn = "overload_window_lock_in"
+    case sessionComplete = "overload_session_complete"
+    case ringClosed = "overload_ring_closed"
     case levelUp = "overload_level_up"
     case levelLost = "overload_level_lost"
     case lockedOrResting = "overload_locked_or_resting"
@@ -41,6 +47,8 @@ public enum SoundEffectID: String, CaseIterable, Codable, Sendable, Hashable {
         case .windowClosing: "Window Closing Warning"
         case .progressTick: "Progress Tick"
         case .windowLockIn: "White-Tick Lock-In"
+        case .sessionComplete: "Session / Cycle Complete"
+        case .ringClosed: "Full Ring Closed"
         case .levelUp: "Level Up"
         case .levelLost: "Level Lost / Decay"
         case .lockedOrResting: "Locked / Resting"
@@ -90,8 +98,26 @@ public struct FeedbackCue: Codable, Sendable, Equatable, Hashable {
     }
 }
 
+/// A feedback cue scheduled at a specific offset in a non-overlapping sequence (e.g. ring close -> level up).
+public struct ScheduledFeedbackCue: Codable, Sendable, Equatable, Hashable {
+    public let delaySeconds: TimeInterval
+    public let cue: FeedbackCue
+
+    public init(delaySeconds: TimeInterval, cue: FeedbackCue) {
+        self.delaySeconds = max(0, delaySeconds)
+        self.cue = cue
+    }
+}
+
 /// Pure, deterministic mapping from Overload domain events & engine outcomes to sound + haptic cues.
 public enum FeedbackMapper {
+    /// Gap after `.ringClosed` (0.58s shimmer tail) before `.levelUp` begins so chords never smear into mush.
+    public static let ringCloseToLevelUpDelaySeconds: TimeInterval = 0.56
+    /// Gap after `.sessionComplete` / `.windowLockedIn` before a follow-up `.levelUp`.
+    public static let sessionCompleteToLevelUpDelaySeconds: TimeInterval = 0.44
+    /// Default gap between any other consecutive sequenced cues.
+    public static let defaultSequenceGapSeconds: TimeInterval = 0.38
+
     public static func cue(for event: FeedbackEvent) -> FeedbackCue {
         switch event {
         case .windowOpened:
@@ -120,7 +146,25 @@ public enum FeedbackMapper {
                 event: .windowLockedIn,
                 sound: .windowLockIn,
                 primaryHaptic: .success,
-                defaultVolume: 0.95
+                defaultVolume: 0.90
+            )
+        case .sessionComplete:
+            FeedbackCue(
+                event: .sessionComplete,
+                sound: .sessionComplete,
+                primaryHaptic: .success,
+                secondaryHaptic: .click,
+                secondaryHapticDelaySeconds: 0.14,
+                defaultVolume: 0.94
+            )
+        case .ringClosed:
+            FeedbackCue(
+                event: .ringClosed,
+                sound: .ringClosed,
+                primaryHaptic: .success,
+                secondaryHaptic: .notification,
+                secondaryHapticDelaySeconds: 0.16,
+                defaultVolume: 1.0
             )
         case .levelUp:
             FeedbackCue(
@@ -157,36 +201,95 @@ public enum FeedbackMapper {
         }
     }
 
-    /// Selects the single highest-priority feedback event for a logged strength set outcome.
-    public static func event(for outcome: StrengthSetOutcome) -> FeedbackEvent {
+    /// Converts an ordered list of events into a non-overlapping, time-staggered sequence of cues.
+    public static func sequence(for events: [FeedbackEvent]) -> [ScheduledFeedbackCue] {
+        guard !events.isEmpty else { return [] }
+        var scheduled: [ScheduledFeedbackCue] = []
+        var elapsed: TimeInterval = 0
+        var previous: FeedbackEvent?
+
+        for event in events {
+            if let prev = previous {
+                elapsed += spacing(after: prev, before: event)
+            }
+            scheduled.append(ScheduledFeedbackCue(delaySeconds: elapsed, cue: cue(for: event)))
+            previous = event
+        }
+        return scheduled
+    }
+
+    /// Ordered feedback events for a logged strength set.
+    /// Closing the full 360-degree ring on the 3rd cycle sequences `.ringClosed` followed by `.levelUp`.
+    public static func events(for outcome: StrengthSetOutcome) -> [FeedbackEvent] {
         switch outcome {
         case .logged(_, _, _, let windowLockedIn, let statLeveledUp, _):
-            if statLeveledUp != nil { return .levelUp }
-            if windowLockedIn { return .windowLockedIn }
-            return .progressTick
+            if windowLockedIn && statLeveledUp != nil {
+                return [.ringClosed, .levelUp]
+            }
+            if statLeveledUp != nil {
+                return [.levelUp]
+            }
+            if windowLockedIn {
+                return [.windowLockedIn]
+            }
+            return [.progressTick]
         case .exerciseLockedForWindow, .windowInCooldown:
-            return .equipmentLockedOrResting
+            return [.equipmentLockedOrResting]
         }
     }
 
-    /// Selects the single highest-priority feedback event for a completed workout summary.
-    public static func event(for summary: WorkoutRewardSummary) -> FeedbackEvent? {
-        if summary.didStatLevelUp || summary.didPlayerLevelUp {
-            return .levelUp
-        }
+    public static func sequence(for outcome: StrengthSetOutcome) -> [ScheduledFeedbackCue] {
+        sequence(for: events(for: outcome))
+    }
+
+    /// Selects the primary feedback event for a logged strength set outcome.
+    public static func event(for outcome: StrengthSetOutcome) -> FeedbackEvent {
+        events(for: outcome).first ?? .progressTick
+    }
+
+    /// Ordered feedback events for a completed workout session (Strength session end, Cardio auto-credit, or Focus).
+    /// - Cycle 1/3 or 2/3 completion emits `.sessionComplete` (plus sequenced `.levelUp` if overall player level rose).
+    /// - Cycle 3/3 full ring close (stat leveled up) emits `.ringClosed` followed by sequenced `.levelUp`.
+    public static func events(for summary: WorkoutRewardSummary) -> [FeedbackEvent] {
         if summary.windowLockedIn {
-            return .windowLockedIn
+            if summary.didStatLevelUp {
+                return [.ringClosed, .levelUp]
+            }
+            if summary.didPlayerLevelUp {
+                return [.sessionComplete, .levelUp]
+            }
+            return [.sessionComplete]
         }
-        if summary.primaryStat == .focus && summary.ringProgressDelta > 0 {
-            return .focusGain
+        if summary.primaryStat == .focus {
+            if summary.didStatLevelUp {
+                return [.ringClosed, .levelUp]
+            }
+            if summary.didPlayerLevelUp {
+                return [.focusGain, .levelUp]
+            }
+            if summary.ringProgressDelta > 0 {
+                return [.focusGain]
+            }
+        }
+        if summary.didStatLevelUp || summary.didPlayerLevelUp {
+            return [.levelUp]
         }
         if summary.ringProgressDelta > 0 || summary.totalXPGained > 0 {
-            return .progressTick
+            return [.progressTick]
         }
         if summary.hitActivityWindowCap || !summary.wasInsideActiveWindow {
-            return .equipmentLockedOrResting
+            return [.equipmentLockedOrResting]
         }
-        return nil
+        return []
+    }
+
+    public static func sequence(for summary: WorkoutRewardSummary) -> [ScheduledFeedbackCue] {
+        sequence(for: events(for: summary))
+    }
+
+    /// Selects the primary feedback event for a completed workout summary.
+    public static func event(for summary: WorkoutRewardSummary) -> FeedbackEvent? {
+        events(for: summary).first
     }
 
     /// Selects the single highest-priority feedback event for a periodic window refresh report.
@@ -201,5 +304,32 @@ public enum FeedbackMapper {
             return .windowOpened
         }
         return nil
+    }
+
+    /// Priority rank used when multiple live HealthKit workouts sync in a single batch.
+    public static func priority(of event: FeedbackEvent) -> Int {
+        switch event {
+        case .ringClosed: 100
+        case .levelUp: 90
+        case .sessionComplete: 80
+        case .windowLockedIn: 70
+        case .levelLost: 65
+        case .focusGain: 50
+        case .windowOpened: 40
+        case .windowClosingWarning: 35
+        case .progressTick: 20
+        case .equipmentLockedOrResting: 10
+        }
+    }
+
+    private static func spacing(after previous: FeedbackEvent, before next: FeedbackEvent) -> TimeInterval {
+        switch (previous, next) {
+        case (.ringClosed, .levelUp):
+            ringCloseToLevelUpDelaySeconds
+        case (.sessionComplete, .levelUp), (.windowLockedIn, .levelUp), (.focusGain, .levelUp):
+            sessionCompleteToLevelUpDelaySeconds
+        default:
+            defaultSequenceGapSeconds
+        }
     }
 }

@@ -1,56 +1,58 @@
 # Overload
 
-A native gamified Apple Watch fitness app (with an iPhone companion) built around **three circular progress rings, independent timed workout windows, progressive overload, and recovery cooldowns** — backed by real Apple Watch biometrics (`HKWorkoutSession` / `HKLiveWorkoutBuilder`) and Apple HealthKit, running 100% on-device.
+A native gamified Apple Watch fitness app (with an iPhone companion) built around **three circular progress rings, independent timed workout windows, progressive overload, and recovery cooldowns** — backed by real Apple Watch biometrics (`HKWorkoutSession` / `HKLiveWorkoutBuilder`) and Apple HealthKit, running **100% on-device** with no accounts, no servers, and no analytics.
 
-> Original branding, visuals, and copy only. No third-party trademarks, logos, fonts, or game assets are included.
+> Original branding, visuals, sounds, and copy only. No third-party trademarks, logos, fonts, or game assets are included.
 
 ---
 
-## Run it on your own Apple Watch (free Apple ID)
+## How It Works
 
-No paid Apple Developer account is needed to install and test Overload on your own Apple Watch and iPhone.
+### The Three Stats
 
-1. **Install XcodeGen** (requires macOS + Xcode 16.4+ / 26+):
-   ```bash
-   brew install xcodegen
-   ```
-2. **Clone and generate the Xcode project:**
-   ```bash
-   git clone https://github.com/aayanrahman/overload-watch.git
-   cd overload-watch
-   ./scripts/generate-project.sh
-   open Overload.xcodeproj
-   ```
-3. **Add your personal Apple ID in Xcode:**
-   - Open **Xcode → Settings → Accounts**, click **+**, and sign in with your **personal Apple ID**.
-   - **Tip:** Use a personal Apple ID rather than a work or company Apple ID so managed organization policies do not block Personal Team signing.
-4. **Pick your Personal Team & set a unique Bundle ID prefix:**
-   - Copy `Config/Local.xcconfig.example` to `Config/Local.xcconfig` (gitignored) and set a unique reverse-DNS prefix so Apple's provisioning servers do not collide with another developer's bundle ID:
-     ```
-     OVERLOAD_BUNDLE_ID_PREFIX = com.yourname
-     OVERLOAD_APP_GROUP_ID = group.$(OVERLOAD_BUNDLE_ID_PREFIX).overload
-     ```
-     *(You can also change `PRODUCT_BUNDLE_IDENTIFIER` directly in `project.yml`, though `Config/Local.xcconfig` keeps your personal prefix out of git.)* Re-run `./scripts/generate-project.sh` after editing `Config/Local.xcconfig` or `project.yml`.
-   - In Xcode, select the **OverloadWatch** and **OverloadCompanion** targets (and **OverloadWatchWidgets**) → **Signing & Capabilities** and choose your **Personal Team** under **Team**.
-   - Remove the **App Groups** capability on those targets if Xcode flags it as unsupported for a free Personal Team (Overload automatically falls back to local storage).
-5. **Enable Developer Mode on both devices:**
-   - On your **iPhone**: **Settings → Privacy & Security → Developer Mode** → toggle on and restart.
-   - On your **Apple Watch**: **Settings → Privacy & Security → Developer Mode** → toggle on and restart.
-6. **Build & Run on your Watch:**
-   - Plug your paired iPhone into your Mac via USB and keep your Apple Watch **unlocked and nearby**.
-   - In Xcode's top toolbar, select the **`OverloadWatch`** scheme and choose your **Apple Watch** as the run destination.
-   - Press **Run (`Cmd + R`)**. On first launch you may be prompted on iPhone/Watch to trust your Personal Team certificate under **Settings → General → VPN & Device Management**.
+| Stat | Accent | Icon | How You Train It | Window & Decay |
+| --- | --- | --- | --- | --- |
+| **Strength** | `#FBB4D0` Pink | Heart | Start a Strength session on your Watch and pick a **Push / Pull / Legs / Core** split (48h split rotation + per-window exercise variety lockouts). | Independent timed window, ~24h cooldown, missed-window decay |
+| **Cardio** | `#85ECDA` Mint | Lightning | **Auto-credited** from Apple Health workouts (running, walking, hiking, cycling, swimming, rowing, HIIT, boxing/kickboxing, elliptical, stairs) or live sessions started in Overload. | Independent timed window, ~24h cooldown, missed-window decay |
+| **Focus** | `#B799FF` Lavender | Eye | Permanent mindfulness & recovery progress. | **Permanent** — no window, no cooldown, no decay |
 
-### Free Apple ID limits
-- **7-day expiry:** Apps signed with a free Personal Team expire after 7 days — simply connect your iPhone and press **Run** in Xcode again to renew (your local data stays intact).
-- **3-app cap:** Apple limits free accounts to **3 sideloaded apps** installed per device at a time.
-- **No App Groups:** Free Personal Teams do not include the App Groups entitlement, so Watch complications fall back to local storage (`OverloadContainerFactory` and `WidgetSnapshotStore` handle this gracefully without crashing).
+### Windows, Rings, Levels & Decay
+
+- **Three 1/3 slices close a ring:** Each open Strength or Cardio window shows a translucent target band covering the next **1/3 (`120°`)** of the ring, ending at a **crisp white radial tick**. Completing a session fills that `1/3` slice; **3 completed sessions close the full `360°` ring**.
+- **Lock-in & "Rest and recover":** Crossing the white tick locks in your gains, turns the earned arc **crisp white (`#F2F4F8`)**, and switches the sub-card to **"Session complete. Rest and recover."** for a **~24-hour cooldown** (configurable; logging recovery protein halves remaining cooldown down to a 12h floor). Leaving a session before the white tick warns *"Finish the session to lock in your gains."*
+- **Levels:** Every **3 completed windows** (one full 360° ring) advances that stat by **+1 level** (`1/4` → `4/4`, with data-driven support for `5/5` Peak).
+- **Decay:** Letting an active Strength or Cardio window expire resets unbanked progress and applies decay that can drop a stat level (*"You dropped a level."*). Turn on **Rest / Injury Freeze** during travel or recovery to pause expiry and decay.
+
+### How Focus Goes Up
+
+- **Mindful minutes from Apple Health (live):** Mindful sessions logged in Apple's Mindfulness app or other HealthKit apps automatically advance your Focus ring.
+- **In-app guided breathing, 1–3 min (coming soon):** Standalone Watch breathing timer that logs Mindful Minutes directly to HealthKit.
+- **Recovery bonus (coming soon):** Bonus Focus progress when your resting heart rate trends down or HRV (SDNN) trends up.
+
+---
+
+## Sounds & Haptics
+
+Every sound is synthesized locally by `scripts/generate-sounds.py` (Python stdlib only, normalized 22.05 kHz mono WAVs, 100% original — zero game audio). Audio uses `.ambient` playback so it respects Watch **Silent Mode** and never ducks your workout music. When a ring close also triggers a level-up, `OverloadCore` staggers `.levelUp` `+0.56s` after `.ringClosed` so chords never overlap into mush. See [`docs/SOUND-DESIGN.md`](docs/SOUND-DESIGN.md) for the full choreography and timing breakdown.
+
+| Event | Sound File | Sound Character | watchOS Haptic |
+| --- | --- | --- | --- |
+| **Window open** | `overload_window_open.wav` | Crisp glassy two-note rise | `.start` |
+| **Progress tick** | `overload_progress_tick.wav` | Feather-light glass tap | `.click` |
+| **Window closing soon** | `overload_window_closing.wav` | Subtle descending glass pair | `.directionDown` |
+| **White-tick lock-in** | `overload_lock_in.wav` | Crisp double-ting lock | `.success` |
+| **Session / cycle complete (`1/3` ring)** | `overload_session_complete.wav` | Rising 3-note glassy ting cadence (`A6 → D7 → F#7`) | `.success` → `+0.14s` `.click` |
+| **Full ring close (`3/3` cycles)** | `overload_ring_closed.wav` | Biggest payoff: 4-note rising ting chord (`C7 → E7 → G7 → C8`) + shimmer tail | `.success` → `+0.16s` `.notification` |
+| **Level up** | `overload_level_up.wav` | Bright ascending harmonic fanfare (sequenced after ring close) | `.notification` → `+0.18s` `.success` |
+| **Level lost / decay** | `overload_level_lost.wav` | Low muted descending tone | `.failure` |
+| **Locked / resting tap** | `overload_locked.wav` | Short muted knock | `.retry` |
+| **Focus gain** | `overload_focus_gain.wav` | Soft airy crystalline chime | `.directionUp` |
 
 ---
 
 ## Screenshots
 
-Captured from the watchOS 11 and iOS 18 Simulators using deterministic demo scenes (`-overload-demo-scene`), with ring states checked against the design spec.
+Captured from watchOS 11 and iOS 18 Simulators using deterministic demo scenes (`-overload-demo-scene`).
 
 ### Apple Watch (watchOS)
 
@@ -75,172 +77,120 @@ Captured from the watchOS 11 and iOS 18 Simulators using deterministic demo scen
 
 ---
 
-## Feature Overview
+## Run It on Your Own Apple Watch (Free Apple ID)
 
-### Three Core Stats & 360° Rings
-| Stat | Accent | Icon | Role | Window & Decay |
-| --- | --- | --- | --- | --- |
-| **Strength** (`Strength Workout`) | `#FBB4D0` Pink | Heart | Live Watch `HKWorkoutSession` lifting with Push / Pull / Legs / Core split rotation (48h rest) & variety padlocks | Independent window, cooldown & decay |
-| **Cardio** (`Cardio Workout`) | `#85ECDA` Mint | Lightning | Auto-detected Apple Health workouts (run, walk, cycle, swim, row, HIIT, boxing/kickboxing, elliptical, stairs) scaled by duration, active energy & HR Zone 2+ | Independent window, cooldown & decay |
-| **Focus** (`Focus`) | `#B799FF` Lavender | Eye | Permanent meditation, yoga, and skill XP (mindful minutes count toward Focus). No window, no decay. |
+No paid Apple Developer account is needed to install and test Overload on your own Apple Watch and iPhone.
+
+1. **Install XcodeGen** (requires macOS + Xcode 16.4+ / 26+):
+   ```bash
+   brew install xcodegen
+   ```
+2. **Clone (or pull) and generate the Xcode project:**
+   ```bash
+   git clone https://github.com/aayanrahman/overload-watch.git
+   cd overload-watch
+   ./scripts/generate-project.sh
+   open Overload.xcodeproj
+   ```
+3. **Add your personal Apple ID in Xcode:**
+   - Open **Xcode → Settings → Accounts**, click **+**, and sign in with a **personal Apple ID** (avoid managed work/company Apple IDs).
+4. **Pick your Personal Team & unique Bundle ID prefix:**
+   - Copy `Config/Local.xcconfig.example` to `Config/Local.xcconfig` (gitignored) and set a unique reverse-DNS prefix:
+     ```
+     OVERLOAD_BUNDLE_ID_PREFIX = com.yourname
+     OVERLOAD_APP_GROUP_ID = group.$(OVERLOAD_BUNDLE_ID_PREFIX).overload
+     ```
+     Re-run `./scripts/generate-project.sh` after editing `Config/Local.xcconfig`.
+   - In Xcode, select **OverloadWatch**, **OverloadCompanion**, and **OverloadWatchWidgets** → **Signing & Capabilities** → choose your **Personal Team**.
+   - Remove **App Groups** if Xcode flags it as unsupported for a free Personal Team (Overload automatically falls back to local storage).
+5. **Enable Developer Mode on both devices (required):**
+   - **iPhone:** **Settings → Privacy & Security → Developer Mode** → on & restart.
+   - **Apple Watch:** **Settings → Privacy & Security → Developer Mode** → on & restart.
+6. **Build & Run:**
+   - Connect your paired iPhone to your Mac via USB with your Watch unlocked nearby.
+   - Build **`OverloadCompanion`** to your iPhone first, then switch to **`OverloadWatch`** and run on your Apple Watch (`Cmd + R`).
+   - On first launch, trust your Personal Team certificate under **Settings → General → VPN & Device Management**.
+
+### Free Apple ID Limits
+- **7-day expiry:** Apps signed with a free Personal Team expire after **7 days** — reconnect your iPhone and press **Run** in Xcode to renew (your local data stays intact).
+- **3-app cap:** Apple limits free accounts to **3 sideloaded apps** per device at once.
+- **No App Groups:** Watch complications fall back to local storage gracefully without crashing.
 
 ---
 
-## Apple Health Data & Privacy
+## End-to-End Test Checklist (Real Devices)
 
-**100% on-device privacy:** Overload has no backend servers, no accounts, no analytics, and no network telemetry. All HealthKit reads, 14-day baselines, workout scoring, and SwiftData persistence stay exclusively on your Apple Watch and paired iPhone.
+Run this checklist after pulling `main`:
 
-### What Apple Health Data Is Used per Stat
+- [ ] **1. Pull & build:** Run `git pull`, then `./scripts/generate-project.sh`, open `Overload.xcodeproj`, and build **`OverloadCompanion`** to your iPhone followed by **`OverloadWatch`** to your Apple Watch with your free Personal Team.
+- [ ] **2. Allow Apple Health access:** Launch Overload on your Watch and grant the requested Health permissions (Workouts, Heart Rate, Active Energy, Distance, Mindful Minutes).
+- [ ] **3. Unmute Watch audio:** Turn **Silent Mode OFF** on your Apple Watch (Control Center → bell icon) and turn **volume up**. Overload uses `.ambient` audio, so Silent Mode mutes sounds and plays haptics only.
+- [ ] **4. Demo Mode (~70s):** On the Watch home screen, **press and hold the Overload title for 2 seconds** → turn **Demo mode** ON → tap **Play Scene**. Verify you hear each glassy ting cue in order (window open → progress ticks → lock-in / session complete → full ring close + sequenced level-up → Cardio → Focus). Turn Demo mode **OFF**, relaunch the app, and confirm your **real stats are completely unchanged**.
+- [ ] **5. Strength:** Start a Strength session, pick a split (Push / Pull / Legs / Core), log sets across 3 exercises, and end it. Confirm the ring fills **1/3** with the **session-complete** ting cadence and enters *"Rest and recover"*. On the **3rd completed cycle**, confirm the full `360°` ring closes with the **big ring-closed chord** (followed cleanly by level-up).
+- [ ] **6. Cardio:** Record a **10-minute walk or run** in Apple's built-in **Workout** app, then open Overload and confirm Cardio **auto-credits** it (without double-counting if you tap Sync Now again).
+- [ ] **7. Focus:** Log a mindful session in Apple's Mindfulness app (or in-app guided breathing once shipped) and confirm Focus increases with its chime.
+- [ ] **8. iPhone Companion & Icons:** Open `OverloadCompanion` on your iPhone — confirm it shows the same stats as your Watch and that both iPhone and Watch display the concentric neon rings app icon.
 
-| Stat | HealthKit Data Read | HealthKit Data Written | How It Scores |
-| --- | --- | --- | --- |
-| **Strength** | Workouts (`traditionalStrengthTraining`, `functionalStrengthTraining`, `coreTraining`), Heart Rate, Active Energy | Strength workouts (`HKWorkoutSession` + `HKLiveWorkoutBuilder`) with `overload_muscle_split` metadata (`push`, `pull`, `legs`, `core`) | Rotates Push / Pull / Legs / Core while avoiding splits trained in the last 48h. Logging ~3 distinct exercises (with per-window variety lockout) fills the 33.3% slice past the white tick. |
-| **Cardio** | Workouts (`running`, `walking`, `hiking`, `cycling`, `swimming`, `rowing`, `paddleSports`, `highIntensityIntervalTraining`, `boxing`, `kickboxing`, `elliptical`, `stairClimbing`, `stairs`, `stepTraining`), Heart Rate samples, Active Energy, Distance | Live Cardio workouts started inside Overload | Observed via `HKObserverQuery` + `HKAnchoredObjectQuery` (with background delivery where allowed) and deduplicated by HealthKit `UUID`. Scales by duration, active calories, and time in **HR Zone 2+** (60%+ max HR). Boxing/kickboxing caps at 50% of a Cardio window. |
-| **Focus** | Mindful Minutes (`mindfulSession`) | Mindful Sessions when completing Meditation on Watch | Permanent XP with no window or decay. Recovery readouts and guided breathing ship in a follow-up increment. |
+**If something fails, please report:**
+- iPhone & Apple Watch model + iOS / watchOS version
+- Which checklist step failed and what you saw/heard instead
+- Whether Watch Silent Mode was OFF and volume was up
+- Any error line from the Xcode console (if attached)
 
 ---
 
-## Filming demo mode
+## Filming Demo Mode
 
 A hidden on-device mode for recording promo footage on a real Apple Watch. It is off by default, watch-only, and never persists.
 
 **Turn it on**
 1. On the Watch home screen, press and hold the **Overload** title for 2 seconds.
-2. Turn on **Demo mode**. The home screen looks exactly like normal use, so it is safe to film.
-3. Tap **Play Scene**. The panel closes and a roughly 70-second sequence runs: a Strength window opens (sound and haptic), three sets fill the ring to the white tick and lock it in, the third lock levels Strength up, Cardio locks in across two segments, and a Focus meditation gain lands.
+2. Turn on **Demo mode**. The home screen looks identical to normal use, so it is safe to film.
+3. Tap **Play Scene**. The panel closes and runs a ~70-second choreography: Strength window open → sets filling the ring to the white tick → lock-in / session complete → 3rd cycle closing the full ring + sequenced level-up → Cardio lock-in → Focus gain.
 
-**Retakes:** tap **Play Scene** again. Each play starts from a fresh sandbox, so every take has the same timing. To restart without playing, press and hold the title and tap **Reset Demo**.
+**Retakes:** Tap **Play Scene** again for a fresh sandbox with identical timing, or hold the title and tap **Reset Demo**.
 
-**What it guarantees**
-- Demo progress lives in an in-memory store. Your real stats, the SwiftData store, the iPhone Companion (WatchConnectivity), widgets, and Apple Health are not written.
-- Lift and Train start instantly in demo mode and do not open a HealthKit workout session. Sync Now is hidden.
-- Turning Demo mode off discards the sandbox. Demo mode is not remembered across launches.
-- Demo windows last 75 seconds with 10-second cooldowns (production: 48 hours and 24 hours). The timeline is `FilmingDemoScript` in OverloadCore, and `FilmingDemoScriptTests` runs it through the real engine.
+**Guarantees**
+- Runs in an isolated in-memory store — real stats, SwiftData, WatchConnectivity, widgets, and Apple Health are never written.
+- Demo windows last 75 seconds with 10-second cooldowns (production: 48h and 24h). Turning Demo mode off or relaunching discards the sandbox.
 
 ---
 
-## How to Test on a Real Apple Watch
+## Apple Health Data & Privacy
 
-Use this checklist after sideloading `OverloadWatch` (and optionally `OverloadCompanion`) onto your Watch and iPhone:
-
-- [ ] **1. Grant Apple Health permissions on the Watch:** Launch Overload on your Apple Watch (no iPhone needed). On the **Connect Apple Health** onboarding screen, tap **Allow Apple Health** and enable the requested categories (Workouts, Heart Rate, Active Energy, Distance, Mindful Minutes). Confirm the **Last synced** timestamp updates.
-- [ ] **2. Log a Push Strength session:** Tap the **Strength** card. Confirm today's suggested split (select **Push** if not already suggested) and tap **Start Push Session**. While live HR and calories stream, swipe right to the **Push Sets** page and log sets across 3 distinct Push exercises (e.g. Bench Press, Shoulder Press, Dips) — verify each exercise locks after use and the ring crosses the white tick. Swipe left to **End & Lock In**, confirm the Strength ring turns crisp white (*"Session complete. Rest and recover."*), and verify the workout appears in Apple Health Fitness. Re-opening Strength should avoid suggesting Push for the next 48 hours.
-- [ ] **3. Record a short run in Apple's Workout app and watch Cardio credit it:** Open Apple's built-in **Workout** app on your Watch and record a short Outdoor/Indoor Run (even 3–5 minutes with HR in Zone 2+). End the run, return to **Overload**, and watch the **Cardio** ring auto-credit it (or tap **Sync Now** to trigger an immediate anchored sync). Tap **Sync Now** a second time to verify HealthKit `UUID` deduplication does not double-credit the run.
-
-### Circle-Filling, Workout Window & Cooldown Loop
-- **33.3% (120°) Slice per Window:** Each open Strength or Cardio window renders a dark `#222428` ring track, your earned arc in the stat color, a translucent (~35%) target band covering the next `33.3%` slice of the level, and a **crisp white radial tick mark (`#FFFFFF`)** at the end of that slice. Three completed windows advance a stat by a full level (`Level 1/4` → `4/4`, with data-driven support for `5/5` Peak).
-- **Cross the White Tick to Lock In:** Leaving a session early warns *"Finish the session to lock in your gains."* Crossing the white tick banks the slice, plays watchOS haptics, turns the entire earned arc **crisp white (`#F2F4F8`)**, and switches the sub-card to the neutral gray *"Session complete. Rest and recover."* state (clock icon, no numeric timer) for a configurable cooldown (~24h default).
-- **Draining Window Bar & Warnings:** Active windows display a tinted `Workout window` sub-card with an hourglass and a draining capsule bar. Windows nearing expiry switch to *"Window closing soon..."* (`< 8h` default).
-- **Missed-Window Decay & Level Drops:** Letting an active window expire clears unbanked session progress, breaks your window streak, and applies decay that can drop a stat level (*"You dropped a level."*). An optional **Rest / Injury Freeze** pauses expiry and decay during travel or recovery.
-- **Movement Variety & Activity Caps:**
-  - **Strength Equipment Variety Lockout:** Logging a set on an exercise (Bench Press, Squat, Deadlift, Pull-Ups, Kettlebell Swings, etc.) padlocks that station for the rest of the Strength window so ~3 distinct movements fill the ring.
-  - **Heavy Bag / Boxing Cap:** Heavy bag sessions cap halfway (`50%`) through a Cardio window, prompting you to mix in another cardio mode to close the ring.
-- **Progressive Overload & Diminishing Returns:** Each stat and strength exercise maintains a rolling performance baseline. Beating your baseline awards an overload multiplier (up to `1.25x`) to close rings faster, while repeating light under-loaded effort yields diminishing returns (`0.35x`–`0.99x`).
-- **Optional Recovery Shortcut:** Logging post-workout recovery protein cuts remaining cooldown by 50% down to a healthy 12-hour floor (once per cooldown).
-- **HealthKit Backfill:** Imports past Apple Health workouts and Mindful Sessions chronologically (deduplicated by `UUID`) to backfill levels, XP, and achievements.
-- **Original Sound Effects & watchOS Haptics:** Eight tiny synthesized WAV cues (`Apps/Shared/Resources/Sounds/`, ~188 KB total, generated via `python3 scripts/generate-sounds.py` with no third-party samples) cover window open, closing warning, progress tick, white-tick lock-in, level up, level lost/decay, locked/resting rejection, and Focus gain — paired with `WKHapticType` choreography, toggleable via **Sound Effects** (on by default), and configured with `.ambient` audio so Silent Mode and workout music are always respected.
+**100% on-device privacy:** No backend servers, no accounts, no analytics, and no network telemetry. All HealthKit reads, baselines, workout scoring, and SwiftData storage stay exclusively on your Apple Watch and paired iPhone.
 
 ---
 
-## Architecture
+## Architecture & Commands
 
-```
-overload-watch/
-├── Packages/
-│   └── OverloadCore/                 # Pure-Swift 6 domain package (Foundation only; Linux & macOS)
-│       ├── Sources/OverloadCore/
-│       │   ├── Models/               # Stat, ActivityType, StrengthExercise, MuscleSplit, RecoveryMetrics, WorkoutRecord, WorkoutWindow, PlayerState
-│       │   ├── Config/               # OverloadConfig (Codable JSON-tunable curves, windows, overload, decay, recovery, achievements)
-│       │   └── Engine/               # OverloadEngine, WindowScheduler, ProgressiveOverloadEngine, RecoveryEngine, SplitRotationEngine, HeartRateZoneScorer, FeedbackMapper, LevelCurve, AchievementEngine
-│       └── Tests/OverloadCoreTests/  # Swift Testing unit suite (43 tests across 7 suites)
-├── Apps/
-│   ├── Shared/
-│   │   ├── CoreUI/                   # OverloadTheme, OverloadRingView, WorkoutWindowSubCardView, HealthOnboardingView, WidgetSnapshot, formatters
-│   │   └── Services/                 # SwiftData models, OverloadStore, HealthSyncService, SoundEngine, WatchConnectivityBridge, DemoScene
-│   ├── OverloadWatch/                # Primary watchOS 11+ standalone SwiftUI app + HKWorkoutSession live HUD + split set logger + haptics
-│   ├── OverloadWatchWidgets/         # WidgetKit watchOS complications (Circular, Rectangular, Corner, Inline)
-│   └── OverloadCompanion/            # iOS 18+ companion app (Dashboard, Set Logger, Swift Charts History, Achievements)
-├── Config/
-│   ├── Base.xcconfig                 # Shared bundle prefix, App Group ID, Swift 6 strict concurrency
-│   └── Local.xcconfig.example        # Gitignored template for personal Team ID & bundle prefix
-├── scripts/
-│   ├── generate-icon.py              # Programmatically renders docs/icon.png and watchOS/iOS AppIcon assets
-│   └── generate-project.sh           # Generates Overload.xcodeproj via XcodeGen
-├── project.yml                       # Reproducible XcodeGen project specification
-└── .github/workflows/ci.yml          # SHA-pinned GitHub Actions CI (Linux core tests + macOS Xcode builds)
-```
-
-All game balance parameters (window durations, cooldown length, protein shortcut reduction, 33.3% slice cap, progressive overload scaling, decay thresholds, activity mappings, ranks, and achievements) live in `OverloadConfig` (`Codable`, JSON round-trip tested), making future retuning a pure config edit.
-
----
-
-## Getting Started
-
-### Prerequisites
-- **macOS** with **Xcode 26+** (tested against watchOS 11+ / iOS 18+ SDKs and Swift 6)
-- **[XcodeGen](https://github.com/yonaskolb/XcodeGen)** (`brew install xcodegen`)
-
-### 1. Run Pure-Swift Core Tests (macOS or Linux)
 ```bash
-swift test --package-path Packages/OverloadCore
+swift test --package-path Packages/OverloadCore   # Pure-Swift 6 core tests (Linux & macOS)
+python3 scripts/generate-sounds.py                # Regenerate all 10 normalized WAVs (stdlib only)
+python3 scripts/generate-icon.py                  # Regenerate docs/icon.png and the watchOS/iOS AppIcon assets
+./scripts/generate-project.sh                     # Regenerate Overload.xcodeproj via XcodeGen
 ```
 
-### 2. Generate & Open the Xcode Project
-```bash
-brew install xcodegen
-./scripts/generate-project.sh
-open Overload.xcodeproj
-```
-
-### 3. Run on Apple Watch & iPhone Simulators
-1. In Xcode, select the **`OverloadWatch`** scheme (primary target) and pick any watchOS 11+ Simulator (e.g., *Apple Watch Series 10 (46mm)*).
-2. Press **Cmd + R** to launch the Watch app.
-3. Because the Simulator does not stream live biometric heart-rate sensors, each stat detail screen includes **Simulate Session** and **Skip Cooldown (Sim)** buttons, and **LiveWorkoutManager** gracefully falls back to a local timer if `HKWorkoutSession` is unavailable in Simulator.
-4. To test the iPhone companion alongside the Watch app, switch to the **`OverloadCompanion`** scheme and run on an iOS 18+ Simulator (paired with a Watch Simulator for WatchConnectivity sync).
+- `Packages/OverloadCore/` — Pure-Swift 6 domain engine (models, `OverloadConfig`, window scheduler, progressive overload, split rotation, HR zone scorer, `FeedbackMapper` & sequencing, `FilmingDemoScript`, 51 unit tests).
+- `Apps/Shared/` — Shared SwiftUI ring/card UI, SwiftData store, `HealthSyncService`, `SoundEngine`, `WatchConnectivityBridge`, and synthesized WAVs (`Apps/Shared/Resources/Sounds/`).
+- `Apps/OverloadWatch/` — Standalone watchOS 11+ app, live `HKWorkoutSession` HUD, split set logger, and `WatchHaptics`.
+- `Apps/OverloadWatchWidgets/` — WidgetKit watchOS complications.
+- `Apps/OverloadCompanion/` — iOS 18+ companion dashboard, set logger, and Swift Charts history.
 
 ---
 
-## Running on a Real Apple Watch (Signing Notes)
+## Status & Roadmap
 
-### Configure Local Signing
-1. Copy the gitignored signing template:
-   ```bash
-   cp Config/Local.xcconfig.example Config/Local.xcconfig
-   ```
-2. Edit `Config/Local.xcconfig` with a unique reverse-DNS prefix and your Apple Team ID:
-   ```
-   DEVELOPMENT_TEAM = YOUR_TEAM_ID
-   OVERLOAD_BUNDLE_ID_PREFIX = com.yourname
-   OVERLOAD_APP_GROUP_ID = group.$(OVERLOAD_BUNDLE_ID_PREFIX).overload
-   ```
-3. Regenerate the project (`./scripts/generate-project.sh`) and open `Overload.xcodeproj`.
-4. On your iPhone and Apple Watch, enable **Settings → Privacy & Security → Developer Mode**.
+### Done (on `main` once current stack merges)
+- Standalone watchOS 11+ app & iOS 18+ companion with concentric rings app icons
+- Pure-Swift 6 `OverloadCore` engine (51 unit tests across 8 suites, Linux & macOS CI)
+- Strength (Push/Pull/Legs/Core splits, 48h rotation, variety lockout), Cardio (HealthKit auto-credit + `UUID` deduplication + HR Zone 2+ scaling), and Focus (permanent Mindful Minutes progress)
+- 10 original glassy ting WAV cues + `WKHapticType` choreography, including `sessionComplete`, `ringClosed`, and non-overlapping `ringClosed → levelUp` sequencing
+- Hidden Watch Filming Demo Mode (`Play Scene`, isolated in-memory sandbox)
 
-### Free Apple ID (Personal Team) vs. Paid Apple Developer Program
-- **Paid Apple Developer Account ($99/yr):** Supports all configured capabilities out of the box — **HealthKit**, **App Groups** (shared SwiftData + Watch complication snapshots), and year-long provisioning.
-- **Free Apple ID (Personal Team):**
-  - Free Personal Teams **do not support App Groups (`com.apple.security.application-groups`)** and have limited HealthKit device provisioning depending on Xcode/iOS version.
-  - To run on your own device with a free Apple ID:
-    1. In Xcode, select each target (`OverloadWatch`, `OverloadWatchWidgets`, `OverloadCompanion`) → **Signing & Capabilities**.
-    2. Choose your **Personal Team** and remove the **App Groups** capability (and **HealthKit** capability if Xcode flags it as unsupported for your Personal Team).
-    3. **Built-in graceful fallback:** `OverloadContainerFactory` and `WidgetSnapshotStore` detect at runtime when the App Group container is unavailable and automatically fall back to the local sandbox (`ModelConfiguration` + `UserDefaults.standard`), so the Watch app runs without crashing (complications simply display placeholder data when App Groups are disabled).
-  - Provisioning profiles signed with a free Apple ID expire after **7 days** and must be re-run from Xcode to renew.
-
----
-
-## Roadmap
-
-### V1 (Scaffolded in this repo)
-- Pure-Swift `OverloadCore` package with 30 unit tests (Linux & macOS CI)
-- Strength, Cardio & Focus 360° rings with translucent 33.3% target band, crisp white tick, and locked resting white state
-- Independent Strength & Cardio windows, draining capsule countdown bar, closing-soon warnings, early-exit lock-in prompt, missed-window decay with level drops, and Rest / Injury Freeze
-- Strength set logger with per-window equipment variety lockout & Heavy Bag per-window cap
-- watchOS standalone app (`HKWorkoutSession` / `HKLiveWorkoutBuilder`), haptics, WidgetKit complications, SwiftData persistence, HealthKit backfill, and iOS companion app
-
-### V2 (Next Iterations)
-- **Custom App Icon Artwork:** Original dark-indigo squircle with Overload's three concentric neon arcs (`1024×1024` watchOS & iOS icons)
-- **Background HealthKit Auto-Import:** `HKObserverQuery` + `enableBackgroundDelivery` so workouts tracked in Apple's native Workout app or Strava/Hevy automatically fill rings in the background
-- **Heart Rate Zone Tempo Arc:** Karvonen Zone 2–4 target-zone dial around the live Watch cardio ring with optional zone haptics
-- **Sleep-Based Morning Unlock:** HealthKit `sleepAnalysis` integration to detect well-rested morning wake unlocks (`>= 7h` sleep and `>= 12h` elapsed)
-- **iOS Home/Lock Widgets & Live Activities (`ActivityKit`):** Dynamic Island live ring progress during workouts and closing-soon pills
-- **Duo / Training Partner Mode:** Optional CloudKit shared accountability windows and streaks
+### Next
+- **Window-closing warning & expiry reset** (on-Watch banner + local notification + partial-progress ring drain on missed window)
+- **All `HKWorkoutActivityType` mappings** (every Apple Watch workout type mapped cleanly to Strength, Cardio, or Focus with sane caps & dedupe)
+- **Sleep & recovery feeding Focus** (sleep stages, resting HR, HRV, respiratory rate, wrist temperature)
+- **Focus expansion** (in-app 1–3 min guided breathing + mindful minutes)
+- **Functional essentials** (3-ring Smart Stack widget & complication, window-open notifications with wrist haptics, clean Health permission onboarding, and denied-permission handling)

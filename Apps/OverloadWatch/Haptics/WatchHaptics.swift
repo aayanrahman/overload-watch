@@ -32,8 +32,21 @@ public enum WatchHaptics {
         play(.click)
     }
 
+    public static func sessionComplete() {
+        play(.success)
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(140))
+            play(.click)
+        }
+    }
+
+    /// Strong two-beat haptic flourish when the 3rd workout cycle closes the full 360-degree ring.
     public static func ringClosed() {
-        play(.notification)
+        play(.success)
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(160))
+            play(.notification)
+        }
     }
 
     public static func windowCompleted() {
