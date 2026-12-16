@@ -21,7 +21,8 @@ A native gamified Apple Watch fitness app (with an iPhone companion) built aroun
 - **Three 1/3 slices close a ring:** Each open Strength or Cardio window shows a translucent target band covering the next **1/3 (`120°`)** of the ring, ending at a **crisp white radial tick**. Completing a session fills that `1/3` slice; **3 completed sessions close the full `360°` ring**.
 - **Lock-in & "Rest and recover":** Crossing the white tick locks in your gains, turns the earned arc **crisp white (`#F2F4F8`)**, and switches the sub-card to **"Session complete. Rest and recover."** for a **~24-hour cooldown** (configurable; logging recovery protein halves remaining cooldown down to a 12h floor). Leaving a session before the white tick warns *"Finish the session to lock in your gains."*
 - **Levels:** Every **3 completed windows** (one full 360° ring) advances that stat by **+1 level** (`1/4` → `4/4`, with data-driven support for `5/5` Peak).
-- **Decay:** Letting an active Strength or Cardio window expire resets unbanked progress and applies decay that can drop a stat level (*"You dropped a level."*). Turn on **Rest / Injury Freeze** during travel or recovery to pause expiry and decay.
+- **Closing warning:** When an open window with partial progress nears its end (8 hours before expiry in production), the Watch shows a banner and posts a one-time local notification (*"Window closing soon"*) with the usual wrist haptic. Each window warns once.
+- **Expiry reset:** If a window expires before the white tick, its partial progress is cleared and the window counts as missed. The stat's banked progress is not lost, but it accrues missed-window decay that can drop a level (*"You dropped a level."*). Turn on **Rest / Injury Freeze** during travel or recovery to pause expiry and decay.
 
 ### How Focus Goes Up
 
@@ -147,6 +148,7 @@ A hidden on-device mode for recording promo footage on a real Apple Watch. It is
 1. On the Watch home screen, press and hold the **Overload** title for 2 seconds.
 2. Turn on **Demo mode**. The home screen looks identical to normal use, so it is safe to film.
 3. Tap **Play Scene**. The panel closes and runs a ~70-second choreography: Strength window open → sets filling the ring to the white tick → lock-in / session complete → 3rd cycle closing the full ring + sequenced level-up → Cardio lock-in → Focus gain.
+4. Tap **Play Missed Window** for a ~90-second scene: one partial Strength set, the closing-soon warning, then the window expires and its partial progress resets.
 
 **Retakes:** Tap **Play Scene** again for a fresh sandbox with identical timing, or hold the title and tap **Reset Demo**.
 
@@ -183,13 +185,13 @@ python3 scripts/generate-icon.py                  # Regenerate docs/icon.png and
 
 ### Done (on `main` once current stack merges)
 - Standalone watchOS 11+ app & iOS 18+ companion with concentric rings app icons
-- Pure-Swift 6 `OverloadCore` engine (51 unit tests across 8 suites, Linux & macOS CI)
+- Pure-Swift 6 `OverloadCore` engine (57 unit tests across 9 suites, Linux & macOS CI)
 - Strength (Push/Pull/Legs/Core splits, 48h rotation, variety lockout), Cardio (HealthKit auto-credit + `UUID` deduplication + HR Zone 2+ scaling), and Focus (permanent Mindful Minutes progress)
 - 10 original glassy ting WAV cues + `WKHapticType` choreography, including `sessionComplete`, `ringClosed`, and non-overlapping `ringClosed → levelUp` sequencing
-- Hidden Watch Filming Demo Mode (`Play Scene`, isolated in-memory sandbox)
+- Hidden Watch Filming Demo Mode (`Play Scene` and `Play Missed Window`, isolated in-memory sandbox)
+- Window-closing warning (once per window, banner + local notification) and partial-progress reset on expiry
 
 ### Next
-- **Window-closing warning & expiry reset** (on-Watch banner + local notification + partial-progress ring drain on missed window)
 - **All `HKWorkoutActivityType` mappings** (every Apple Watch workout type mapped cleanly to Strength, Cardio, or Focus with sane caps & dedupe)
 - **Sleep & recovery feeding Focus** (sleep stages, resting HR, HRV, respiratory rate, wrist temperature)
 - **Focus expansion** (in-app 1–3 min guided breathing + mindful minutes)

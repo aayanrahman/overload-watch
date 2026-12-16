@@ -3,7 +3,7 @@ import SwiftUI
 /// Hidden filming controls. Reached by pressing and holding the Overload title on the home screen.
 struct FilmingDemoPanelView: View {
     @Bindable var controller: FilmingDemoController
-    let onPlayScene: () -> Void
+    let onPlayScene: (FilmingDemoSceneKind) -> Void
 
     var body: some View {
         ScrollView {
@@ -24,8 +24,8 @@ struct FilmingDemoPanelView: View {
 
                 Button {
                     WatchHaptics.tap()
-                    controller.playScene()
-                    onPlayScene()
+                    controller.playScene(.fullPlay)
+                    onPlayScene(.fullPlay)
                 } label: {
                     Label(controller.isPlayingScene ? "Playing..." : "Play Scene", systemImage: "play.fill")
                         .font(.system(.caption2, weight: .bold))
@@ -34,6 +34,18 @@ struct FilmingDemoPanelView: View {
                 .buttonStyle(.borderedProminent)
                 .tint(OverloadTheme.cardio)
                 .foregroundStyle(Color.black)
+                .disabled(!controller.isEnabled || controller.isPlayingScene)
+
+                Button {
+                    WatchHaptics.tap()
+                    controller.playScene(.missedWindow)
+                    onPlayScene(.missedWindow)
+                } label: {
+                    Label("Play Missed Window", systemImage: "clock.badge.exclamationmark")
+                        .font(.system(.caption2, weight: .bold))
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered)
                 .disabled(!controller.isEnabled || controller.isPlayingScene)
 
                 Button {

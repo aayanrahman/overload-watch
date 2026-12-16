@@ -45,15 +45,17 @@ final class FilmingDemoController {
     }
 
     /// Restarts from a fresh sandbox so every take starts from the same state and timing.
-    func playScene() {
+    func playScene(_ scene: FilmingDemoSceneKind = .fullPlay) {
         guard isEnabled else { return }
         resetProgress()
         guard let store = sandbox else { return }
 
         isPlayingScene = true
         let start = ContinuousClock.now
+        let timeline = FilmingDemoScript.timeline(for: scene)
+        let totalDuration = FilmingDemoScript.totalDuration(for: scene)
         sceneTask = Task {
-            for step in FilmingDemoScript.steps {
+            for step in timeline {
                 try? await Task.sleep(
                     until: start.advanced(by: .milliseconds(Int((step.offset * 1000).rounded()))),
                     clock: .continuous
@@ -63,7 +65,7 @@ final class FilmingDemoController {
             }
 
             try? await Task.sleep(
-                until: start.advanced(by: .milliseconds(Int((FilmingDemoScript.duration * 1000).rounded()))),
+                until: start.advanced(by: .milliseconds(Int((totalDuration * 1000).rounded()))),
                 clock: .continuous
             )
             guard !Task.isCancelled else { return }
@@ -74,7 +76,7 @@ final class FilmingDemoController {
     private func apply(_ action: FilmingDemoAction, to store: OverloadStore) {
         let now = Date.now
         switch action {
-        case .openWindows:
+        case .openWindows, .refreshWindows:
             store.refreshState(at: now)
         case .strengthSet(let exercise):
             _ = store.logStrengthSet(FilmingDemoScript.strengthRecord(for: exercise, at: now), at: now)
