@@ -70,6 +70,8 @@ struct ProfileView: View {
 
     private func profileHeader(state: PlayerState, readiness: ReadinessStatus) -> some View {
         HStack(alignment: .center, spacing: 12) {
+            OverloadRingsMark(size: 40)
+
             VStack(alignment: .leading, spacing: 3) {
                 Text("Overload")
                     .font(.system(size: 22, weight: .bold))
@@ -223,6 +225,50 @@ struct ProfileView: View {
             RoundedRectangle(cornerRadius: 14)
                 .strokeBorder(OverloadTheme.border, lineWidth: 1)
         )
+    }
+}
+
+/// Minimal three-ring Overload brand mark (pink, mint, lavender concentric arcs — circles only).
+private struct OverloadRingsMark: View {
+    let size: CGFloat
+
+    var body: some View {
+        let stroke = size * 0.085
+        ZStack {
+            RoundedRectangle(cornerRadius: size * 0.24, style: .continuous)
+                .fill(
+                    LinearGradient(
+                        colors: [
+                            Color(red: 0.094, green: 0.071, blue: 0.188),
+                            Color(red: 0.031, green: 0.035, blue: 0.051),
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                )
+
+            ring(diameter: size * 0.74, trim: 0.70, color: OverloadTheme.strength, stroke: stroke)
+            ring(diameter: size * 0.54, trim: 0.58, color: OverloadTheme.cardio, stroke: stroke)
+            ring(diameter: size * 0.34, trim: 0.44, color: OverloadTheme.focus, stroke: stroke)
+        }
+        .frame(width: size, height: size)
+        .overlay(
+            RoundedRectangle(cornerRadius: size * 0.24, style: .continuous)
+                .strokeBorder(OverloadTheme.border, lineWidth: 1)
+        )
+        .accessibilityHidden(true)
+    }
+
+    private func ring(diameter: CGFloat, trim: CGFloat, color: Color, stroke: CGFloat) -> some View {
+        ZStack {
+            Circle()
+                .stroke(color.opacity(0.18), lineWidth: stroke)
+            Circle()
+                .trim(from: 0, to: trim)
+                .stroke(color, style: StrokeStyle(lineWidth: stroke, lineCap: .round))
+                .rotationEffect(.degrees(-90))
+        }
+        .frame(width: diameter, height: diameter)
     }
 }
 

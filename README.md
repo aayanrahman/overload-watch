@@ -121,6 +121,7 @@ overload-watch/
 │   ├── Base.xcconfig                 # Shared bundle prefix, App Group ID, Swift 6 strict concurrency
 │   └── Local.xcconfig.example        # Gitignored template for personal Team ID & bundle prefix
 ├── scripts/
+│   ├── generate-icon.py              # Programmatically renders docs/icon.png and watchOS/iOS AppIcon assets
 │   └── generate-project.sh           # Generates Overload.xcodeproj via XcodeGen
 ├── project.yml                       # Reproducible XcodeGen project specification
 └── .github/workflows/ci.yml          # SHA-pinned GitHub Actions CI (Linux core tests + macOS Xcode builds)
