@@ -196,4 +196,3 @@ python3 scripts/generate-icon.py                  # Regenerate docs/icon.png and
 - Window-closing warning (once per window, banner + local notification) and partial-progress reset on expiry
 - 3-ring Smart Stack widget & watchOS complications (circular, rectangular, corner, inline) with clean placeholder fallback on free Personal Teams and automatic live data when App Groups are enabled
 
-### Next
