@@ -197,20 +197,18 @@ public final class HealthSyncService {
     /// Returns nil when Health has neither metric, so the daily recovery bonus stays off without data.
     public func fetchRecoverySnapshot(asOf now: Date = .now) async -> RecoverySnapshot? {
         guard isAvailable else { return nil }
-        let predicate = HKQuery.predicateForSamples(
-            withStart: now.addingTimeInterval(-30 * 86_400),
-            end: now,
-            options: []
-        )
+        let startDate = now.addingTimeInterval(-30 * 86_400)
         let restingHR = await fetchBiometricSamples(
             .restingHeartRate,
             unit: HKUnit.count().unitDivided(by: .minute()),
-            predicate: predicate
+            startDate: startDate,
+            endDate: now
         )
         let hrv = await fetchBiometricSamples(
             .heartRateVariabilitySDNN,
             unit: .secondUnit(with: .milli),
-            predicate: predicate
+            startDate: startDate,
+            endDate: now
         )
         guard !restingHR.isEmpty || !hrv.isEmpty else { return nil }
         return RecoveryEngine.buildSnapshot(restingHRSamples: restingHR, hrvSamples: hrv, asOf: now)
@@ -219,8 +217,10 @@ public final class HealthSyncService {
     private func fetchBiometricSamples(
         _ identifier: HKQuantityTypeIdentifier,
         unit: HKUnit,
-        predicate: NSPredicate
+        startDate: Date,
+        endDate: Date
     ) async -> [BiometricSample] {
+        let predicate = HKQuery.predicateForSamples(withStart: startDate, end: endDate, options: [])
         let descriptor = HKSampleQueryDescriptor(
             predicates: [HKSamplePredicate.quantitySample(type: HKQuantityType(identifier), predicate: predicate)],
             sortDescriptors: [SortDescriptor(\HKQuantitySample.startDate, order: .forward)]
