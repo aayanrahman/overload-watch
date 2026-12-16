@@ -107,29 +107,31 @@ struct WatchStatsDetailView: View {
                     .foregroundStyle(Color.black)
                 }
 
-                // Sync Now & Last Synced
-                Divider()
-                    .overlay(OverloadTheme.border)
+                if !store.isFilmingSandbox {
+                    // Sync Now & Last Synced
+                    Divider()
+                        .overlay(OverloadTheme.border)
 
-                Button {
-                    Task {
-                        await store.syncNow()
+                    Button {
+                        Task {
+                            await store.syncNow()
+                        }
+                    } label: {
+                        Label(
+                            store.isSyncingHealthKit ? "Syncing..." : "Sync Now",
+                            systemImage: "arrow.triangle.2.circlepath"
+                        )
+                        .font(.system(.caption2, weight: .semibold))
+                        .frame(maxWidth: .infinity)
                     }
-                } label: {
-                    Label(
-                        store.isSyncingHealthKit ? "Syncing..." : "Sync Now",
-                        systemImage: "arrow.triangle.2.circlepath"
-                    )
-                    .font(.system(.caption2, weight: .semibold))
-                    .frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.bordered)
-                .disabled(store.isSyncingHealthKit)
+                    .buttonStyle(.bordered)
+                    .disabled(store.isSyncingHealthKit)
 
-                if let syncedAt = store.lastSyncedAt {
-                    Text("Synced \(syncedAt.formatted(.relative(presentation: .named)))")
-                        .font(.system(size: 9))
-                        .foregroundStyle(OverloadTheme.textMuted)
+                    if let syncedAt = store.lastSyncedAt {
+                        Text("Synced \(syncedAt.formatted(.relative(presentation: .named)))")
+                            .font(.system(size: 9))
+                            .foregroundStyle(OverloadTheme.textMuted)
+                    }
                 }
 
                 #if targetEnvironment(simulator)

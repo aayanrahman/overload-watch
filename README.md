@@ -100,6 +100,25 @@ Captured from the watchOS 11 and iOS 18 Simulators using deterministic demo scen
 
 ---
 
+## Filming demo mode
+
+A hidden on-device mode for recording promo footage on a real Apple Watch. It is off by default, watch-only, and never persists.
+
+**Turn it on**
+1. On the Watch home screen, press and hold the **Overload** title for 2 seconds.
+2. Turn on **Demo mode**. The home screen looks exactly like normal use, so it is safe to film.
+3. Tap **Play Scene**. The panel closes and a roughly 70-second sequence runs: a Strength window opens (sound and haptic), three sets fill the ring to the white tick and lock it in, the third lock levels Strength up, Cardio locks in across two segments, and a Focus meditation gain lands.
+
+**Retakes:** tap **Play Scene** again. Each play starts from a fresh sandbox, so every take has the same timing. To restart without playing, press and hold the title and tap **Reset Demo**.
+
+**What it guarantees**
+- Demo progress lives in an in-memory store. Your real stats, the SwiftData store, the iPhone Companion (WatchConnectivity), widgets, and Apple Health are not written.
+- Lift and Train start instantly in demo mode and do not open a HealthKit workout session. Sync Now is hidden.
+- Turning Demo mode off discards the sandbox. Demo mode is not remembered across launches.
+- Demo windows last 75 seconds with 10-second cooldowns (production: 48 hours and 24 hours). The timeline is `FilmingDemoScript` in OverloadCore, and `FilmingDemoScriptTests` runs it through the real engine.
+
+---
+
 ## How to Test on a Real Apple Watch
 
 Use this checklist after sideloading `OverloadWatch` (and optionally `OverloadCompanion`) onto your Watch and iPhone:

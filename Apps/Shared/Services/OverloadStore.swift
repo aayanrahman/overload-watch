@@ -40,6 +40,8 @@ public final class OverloadStore {
     public let engine: OverloadEngine
     public let healthSync: HealthSyncService
     public let soundEngine: SoundEngine
+    /// In-memory filming sandbox: never pushed to Companion, widgets, or HealthKit.
+    public let isFilmingSandbox: Bool
     private let connectivity: WatchConnectivityBridge
     private let modelContext: ModelContext
     private var lastPersistedTimestamp: Date = .distantPast
@@ -51,19 +53,26 @@ public final class OverloadStore {
         healthSync: HealthSyncService = HealthSyncService(),
         connectivity: WatchConnectivityBridge = WatchConnectivityBridge(),
         soundEngine: SoundEngine? = nil,
-        demoScene: DemoScene? = nil
+        demoScene: DemoScene? = nil,
+        isFilmingSandbox: Bool = false
     ) {
         self.modelContext = modelContext
         self.engine = OverloadEngine(config: config)
         self.healthSync = healthSync
         self.connectivity = connectivity
-        self.isDemoMode = demoScene != nil
+        self.isFilmingSandbox = isFilmingSandbox
+        self.isDemoMode = demoScene != nil || isFilmingSandbox
         let resolvedSoundEngine = soundEngine ?? SoundEngine(suppressed: demoScene != nil)
         self.soundEngine = resolvedSoundEngine
         self.isSoundEnabled = resolvedSoundEngine.isSoundEnabled
         self.hasCompletedOnboarding = demoScene != nil
             ? true
             : UserDefaults.standard.bool(forKey: Self.onboardingDefaultsKey)
+
+        if isFilmingSandbox {
+            self.playerState = FilmingDemoScript.freshState(at: .now, config: config)
+            return
+        }
 
         if let demoScene {
             let now = Date.now
@@ -428,6 +437,7 @@ public final class OverloadStore {
     private func persistAndBroadcast(at now: Date) {
         persistProfileOnly(at: now)
         publishWidgetSnapshot(at: now)
+        guard !isFilmingSandbox else { return }
         connectivity.pushState(playerState, updatedAt: now)
     }
 
@@ -458,6 +468,7 @@ public final class OverloadStore {
     }
 
     private func publishWidgetSnapshot(at now: Date) {
+        guard !isFilmingSandbox else { return }
         let snapshot = WidgetSnapshot.from(state: playerState, config: engine.config, at: now)
         WidgetSnapshotStore.save(snapshot)
         #if canImport(WidgetKit)
