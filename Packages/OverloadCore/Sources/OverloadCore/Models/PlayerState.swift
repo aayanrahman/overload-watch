@@ -134,6 +134,16 @@ public struct PlayerState: Codable, Sendable, Equatable {
     public var windows: [Stat: WorkoutWindow]
     /// Per-exercise rolling volume baselines for progressive overload on logged strength sets.
     public var exerciseBaselines: [StrengthExercise: Double]
+    /// Most recent training timestamp per muscle-group split (for 48h split rotation).
+    public var lastTrainedBySplit: [MuscleSplit: Date]
+    /// Most recently trained muscle-group split.
+    public var lastCompletedSplit: MuscleSplit?
+    /// Latest HealthKit recovery biometrics snapshot (resting HR, HRV SDNN, respiratory rate, sleep).
+    public var latestRecovery: RecoverySnapshot?
+    /// UTC calendar day key (`YYYY-MM-DD`) when the daily Focus recovery bonus was last awarded.
+    public var lastRecoveryBonusDayKey: String?
+    /// Timestamp of the last completed Apple Health sync.
+    public var lastHealthSyncAt: Date?
     /// Optional Rest / Injury Freeze end date that pauses window expiry and decay.
     public var freezeUntil: Date?
 
@@ -157,6 +167,11 @@ public struct PlayerState: Codable, Sendable, Equatable {
         stats: [Stat: StatProgress],
         windows: [Stat: WorkoutWindow] = [:],
         exerciseBaselines: [StrengthExercise: Double] = [:],
+        lastTrainedBySplit: [MuscleSplit: Date] = [:],
+        lastCompletedSplit: MuscleSplit? = nil,
+        latestRecovery: RecoverySnapshot? = nil,
+        lastRecoveryBonusDayKey: String? = nil,
+        lastHealthSyncAt: Date? = nil,
         freezeUntil: Date? = nil,
         totalXP: Double = 0,
         playerLevel: Int = 1,
@@ -177,6 +192,11 @@ public struct PlayerState: Codable, Sendable, Equatable {
         self.stats = stats
         self.windows = windows
         self.exerciseBaselines = exerciseBaselines
+        self.lastTrainedBySplit = lastTrainedBySplit
+        self.lastCompletedSplit = lastCompletedSplit
+        self.latestRecovery = latestRecovery
+        self.lastRecoveryBonusDayKey = lastRecoveryBonusDayKey
+        self.lastHealthSyncAt = lastHealthSyncAt
         self.freezeUntil = freezeUntil
         self.totalXP = totalXP
         self.playerLevel = playerLevel
@@ -193,6 +213,43 @@ public struct PlayerState: Codable, Sendable, Equatable {
         self.totalWindowsCompleted = totalWindowsCompleted
         self.processedHealthKitUUIDs = processedHealthKitUUIDs
         self.lastWorkoutAt = lastWorkoutAt
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case stats, windows, exerciseBaselines, lastTrainedBySplit, lastCompletedSplit
+        case latestRecovery, lastRecoveryBonusDayKey, lastHealthSyncAt, freezeUntil
+        case totalXP, playerLevel, xpIntoPlayerLevel, xpForNextPlayerLevel, playerRank
+        case streak, windowHistory, unlockedAchievements, activityCounts
+        case totalWorkoutsCompleted, totalSetsLogged, totalDurationSeconds
+        case totalWindowsCompleted, processedHealthKitUUIDs, lastWorkoutAt
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.stats = try c.decode([Stat: StatProgress].self, forKey: .stats)
+        self.windows = try c.decodeIfPresent([Stat: WorkoutWindow].self, forKey: .windows) ?? [:]
+        self.exerciseBaselines = try c.decodeIfPresent([StrengthExercise: Double].self, forKey: .exerciseBaselines) ?? [:]
+        self.lastTrainedBySplit = try c.decodeIfPresent([MuscleSplit: Date].self, forKey: .lastTrainedBySplit) ?? [:]
+        self.lastCompletedSplit = try c.decodeIfPresent(MuscleSplit.self, forKey: .lastCompletedSplit)
+        self.latestRecovery = try c.decodeIfPresent(RecoverySnapshot.self, forKey: .latestRecovery)
+        self.lastRecoveryBonusDayKey = try c.decodeIfPresent(String.self, forKey: .lastRecoveryBonusDayKey)
+        self.lastHealthSyncAt = try c.decodeIfPresent(Date.self, forKey: .lastHealthSyncAt)
+        self.freezeUntil = try c.decodeIfPresent(Date.self, forKey: .freezeUntil)
+        self.totalXP = try c.decodeIfPresent(Double.self, forKey: .totalXP) ?? 0
+        self.playerLevel = try c.decodeIfPresent(Int.self, forKey: .playerLevel) ?? 1
+        self.xpIntoPlayerLevel = try c.decodeIfPresent(Double.self, forKey: .xpIntoPlayerLevel) ?? 0
+        self.xpForNextPlayerLevel = try c.decodeIfPresent(Double.self, forKey: .xpForNextPlayerLevel) ?? 250
+        self.playerRank = try c.decode(PlayerRank.self, forKey: .playerRank)
+        self.streak = try c.decodeIfPresent(StreakState.self, forKey: .streak) ?? StreakState()
+        self.windowHistory = try c.decodeIfPresent([WindowHistoryEntry].self, forKey: .windowHistory) ?? []
+        self.unlockedAchievements = try c.decodeIfPresent([UnlockedAchievement].self, forKey: .unlockedAchievements) ?? []
+        self.activityCounts = try c.decodeIfPresent([ActivityType: Int].self, forKey: .activityCounts) ?? [:]
+        self.totalWorkoutsCompleted = try c.decodeIfPresent(Int.self, forKey: .totalWorkoutsCompleted) ?? 0
+        self.totalSetsLogged = try c.decodeIfPresent(Int.self, forKey: .totalSetsLogged) ?? 0
+        self.totalDurationSeconds = try c.decodeIfPresent(TimeInterval.self, forKey: .totalDurationSeconds) ?? 0
+        self.totalWindowsCompleted = try c.decodeIfPresent(Int.self, forKey: .totalWindowsCompleted) ?? 0
+        self.processedHealthKitUUIDs = try c.decodeIfPresent(Set<UUID>.self, forKey: .processedHealthKitUUIDs) ?? []
+        self.lastWorkoutAt = try c.decodeIfPresent(Date.self, forKey: .lastWorkoutAt)
     }
 
     public var playerLevelProgress: Double {
