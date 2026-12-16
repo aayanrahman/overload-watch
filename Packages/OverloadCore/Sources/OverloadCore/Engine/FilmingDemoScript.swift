@@ -8,6 +8,15 @@ public enum FilmingDemoAction: Sendable, Equatable {
     case strengthSet(StrengthExercise)
     /// Credits a completed workout, as if it came from a Watch session.
     case workout(ActivityType, durationMinutes: Double, activeCalories: Double, averageHeartRate: Double)
+    /// Runs a periodic window refresh, which can fire the closing warning or expire a window on cue.
+    case refreshWindows
+}
+
+/// Which filmable scene to run. The full scene locks in three Strength windows and a Cardio lock.
+/// The missed-window scene shows the closing warning and a partial-progress reset on expiry.
+public enum FilmingDemoSceneKind: Sendable, Equatable {
+    case fullPlay
+    case missedWindow
 }
 
 public struct FilmingDemoStep: Sendable, Equatable {
@@ -28,6 +37,26 @@ public enum FilmingDemoScript {
     public static let cooldownSeconds: TimeInterval = 10
     /// Idle time after the last cue so the finished rings stay on screen for the close-up.
     public static let holdSeconds: TimeInterval = 12
+
+    /// Missed-window scene: one partial Strength set, the closing warning at 60s (15s before the 75s expiry),
+    /// then the expiry at 76s that resets the partial progress and counts a missed window.
+    public static let missedWindowSteps: [FilmingDemoStep] = [
+        FilmingDemoStep(offset: 0, action: .openWindows),
+        FilmingDemoStep(offset: 3, action: .strengthSet(.benchPress)),
+        FilmingDemoStep(offset: 61, action: .refreshWindows),
+        FilmingDemoStep(offset: 76, action: .refreshWindows),
+    ]
+
+    public static func timeline(for scene: FilmingDemoSceneKind) -> [FilmingDemoStep] {
+        switch scene {
+        case .fullPlay: steps
+        case .missedWindow: missedWindowSteps
+        }
+    }
+
+    public static func totalDuration(for scene: FilmingDemoSceneKind) -> TimeInterval {
+        (timeline(for: scene).map(\.offset).max() ?? 0) + holdSeconds
+    }
 
     /// Each Strength `openWindows` cue lands 0.5s after the previous lock's cooldown ends.
     public static let steps: [FilmingDemoStep] = [

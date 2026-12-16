@@ -146,6 +146,8 @@ public struct PlayerState: Codable, Sendable, Equatable {
     public var lastHealthSyncAt: Date?
     /// Optional Rest / Injury Freeze end date that pauses window expiry and decay.
     public var freezeUntil: Date?
+    /// Windows that already fired their one-time closing-soon warning (cleared once the window ends).
+    public var closingWarnedWindowIDs: Set<UUID>
 
     public var totalXP: Double
     public var playerLevel: Int
@@ -173,6 +175,7 @@ public struct PlayerState: Codable, Sendable, Equatable {
         lastRecoveryBonusDayKey: String? = nil,
         lastHealthSyncAt: Date? = nil,
         freezeUntil: Date? = nil,
+        closingWarnedWindowIDs: Set<UUID> = [],
         totalXP: Double = 0,
         playerLevel: Int = 1,
         xpIntoPlayerLevel: Double = 0,
@@ -198,6 +201,7 @@ public struct PlayerState: Codable, Sendable, Equatable {
         self.lastRecoveryBonusDayKey = lastRecoveryBonusDayKey
         self.lastHealthSyncAt = lastHealthSyncAt
         self.freezeUntil = freezeUntil
+        self.closingWarnedWindowIDs = closingWarnedWindowIDs
         self.totalXP = totalXP
         self.playerLevel = playerLevel
         self.xpIntoPlayerLevel = xpIntoPlayerLevel
@@ -217,7 +221,7 @@ public struct PlayerState: Codable, Sendable, Equatable {
 
     private enum CodingKeys: String, CodingKey {
         case stats, windows, exerciseBaselines, lastTrainedBySplit, lastCompletedSplit
-        case latestRecovery, lastRecoveryBonusDayKey, lastHealthSyncAt, freezeUntil
+        case latestRecovery, lastRecoveryBonusDayKey, lastHealthSyncAt, freezeUntil, closingWarnedWindowIDs
         case totalXP, playerLevel, xpIntoPlayerLevel, xpForNextPlayerLevel, playerRank
         case streak, windowHistory, unlockedAchievements, activityCounts
         case totalWorkoutsCompleted, totalSetsLogged, totalDurationSeconds
@@ -235,6 +239,7 @@ public struct PlayerState: Codable, Sendable, Equatable {
         self.lastRecoveryBonusDayKey = try c.decodeIfPresent(String.self, forKey: .lastRecoveryBonusDayKey)
         self.lastHealthSyncAt = try c.decodeIfPresent(Date.self, forKey: .lastHealthSyncAt)
         self.freezeUntil = try c.decodeIfPresent(Date.self, forKey: .freezeUntil)
+        self.closingWarnedWindowIDs = try c.decodeIfPresent(Set<UUID>.self, forKey: .closingWarnedWindowIDs) ?? []
         self.totalXP = try c.decodeIfPresent(Double.self, forKey: .totalXP) ?? 0
         self.playerLevel = try c.decodeIfPresent(Int.self, forKey: .playerLevel) ?? 1
         self.xpIntoPlayerLevel = try c.decodeIfPresent(Double.self, forKey: .xpIntoPlayerLevel) ?? 0

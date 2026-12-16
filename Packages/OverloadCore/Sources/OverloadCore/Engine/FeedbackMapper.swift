@@ -297,6 +297,9 @@ public enum FeedbackMapper {
         if !report.lostLevelStats.isEmpty {
             return .levelLost
         }
+        if !report.missedWindows.isEmpty {
+            return .equipmentLockedOrResting
+        }
         if !report.closingSoonStats.isEmpty {
             return .windowClosingWarning
         }

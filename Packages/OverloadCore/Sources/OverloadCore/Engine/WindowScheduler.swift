@@ -145,8 +145,10 @@ public enum WindowScheduler {
                     )
                     state.windows[stat] = window
                 } else if window.isClosingSoon(at: now, warningThreshold: schedule.closingWarningSeconds),
-                          !statProg.isUnstartedBaseline || window.sessionProgress > 0
+                          !statProg.isUnstartedBaseline || window.sessionProgress > 1e-4,
+                          !state.closingWarnedWindowIDs.contains(window.id)
                 {
+                    state.closingWarnedWindowIDs.insert(window.id)
                     closingSoonStats.append(stat)
                 }
 
@@ -164,6 +166,9 @@ public enum WindowScheduler {
                 }
             }
         }
+
+        let activeWindowIDs = Set(state.windows.values.filter { $0.state.isActiveForTraining }.map(\.id))
+        state.closingWarnedWindowIDs.formIntersection(activeWindowIDs)
 
         return WindowRefreshReport(
             missedWindows: missedWindows,

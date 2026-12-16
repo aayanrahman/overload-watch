@@ -32,6 +32,9 @@ private func runScene(startingAt start: Date = Date(timeIntervalSince1970: 1_800
     for step in FilmingDemoScript.steps {
         let now = start.addingTimeInterval(step.offset)
         switch step.action {
+        case .refreshWindows:
+            _ = engine.refresh(state: &state, at: now)
+
         case .openWindows:
             let report = engine.refresh(state: &state, at: now)
             if FeedbackMapper.event(for: report) == .windowOpened { result.openWindowEvents += 1 }
